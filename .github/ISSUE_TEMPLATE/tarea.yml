@@ -1,0 +1,21 @@
+name: Tarea
+description: Un bloque de trabajo que cabe en un solo PR.
+body:
+  - type: textarea
+    id: alcance
+    attributes:
+      label: Alcance
+    validations:
+      required: true
+  - type: textarea
+    id: fuera
+    attributes:
+      label: Fuera de alcance
+    validations:
+      required: true
+  - type: textarea
+    id: aceptacion
+    attributes:
+      label: Criterios de aceptación
+    validations:
+      required: true

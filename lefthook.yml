@@ -1,0 +1,15 @@
+# Los hooks se instalan con `pnpm install` (script prepare). Prohibido usar --no-verify.
+
+# Si lefthook no aparece, el hook falla en lugar de dejar pasar.
+assert_lefthook_installed: true
+
+pre-commit:
+  jobs:
+    - name: gitleaks
+      run: node scripts/tools/gitleaks.mjs git --pre-commit --staged --redact --config .gitleaks.toml
+
+pre-push:
+  jobs:
+    - name: guardia-de-main
+      run: node scripts/hooks/pre-push-guard.mjs
+      use_stdin: true
