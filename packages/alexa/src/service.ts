@@ -4,6 +4,8 @@
  */
 import {
   attemptPairing,
+  replies,
+  SEEN_TTL_MS,
   isActive,
   type Clock,
   type Fingerprint,
@@ -102,19 +104,27 @@ export class AlexaService {
       userId: userIdOf(envelope),
       personId: personIdOf(envelope),
       code,
+      requestId: request.requestId,
     });
-    return outcome.ok ? ending(PAIRED) : listening(UNKNOWN_IDENTITY);
+    if (outcome.ok) return ending(PAIRED);
+    return listening(outcome.reason === 'repetida' ? replies.repeatedRequest : UNKNOWN_IDENTITY);
   }
 
   /** Lo único que hace una identidad emparejada en el modo de arranque: medir una frase. */
-  protected measure(
+  protected async measure(
     envelope: AlexaEnvelope,
     calibration: NonNullable<AlexaServiceDeps['calibration']>,
-  ): AlexaResponse {
+  ): Promise<AlexaResponse> {
     const { request } = envelope;
     if (this.deps.clock.now() >= calibration.expiresAt) return ending(CALIBRATION_OVER);
     if (request.type === 'SessionEndedRequest') return silent();
     if (request.type === 'LaunchRequest') return listening(CALIBRATION_GREETING);
+    // Una copia de la misma solicitud (aunque llegue a la vez) no cuenta como otra muestra.
+    const { store, fingerprint, clock } = this.deps;
+    const requestHash = fingerprint('solicitud', request.requestId);
+    const now = clock.now();
+    const first = await store.transaction((tx) => tx.markSeen(requestHash, now, now + SEEN_TTL_MS));
+    if (!first) return listening(replies.repeatedRequest);
     const { name, slots } = request.intent;
     const received =
       name === DICTATION_INTENT ? slots?.[DICTATION_SLOT]?.value : BUILT_IN_TEXT[name];

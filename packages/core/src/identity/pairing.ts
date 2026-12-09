@@ -6,6 +6,7 @@
  */
 import { randomInt } from 'node:crypto';
 
+import { SEEN_TTL_MS } from '../draft/turn.js';
 import type { Clock } from '../runtime/clock.js';
 import type { Fingerprint } from '../runtime/fingerprint.js';
 import type { Store } from '../store/port.js';
@@ -23,7 +24,10 @@ export interface PairingDeps {
 
 export type PairingOutcome =
   | { ok: true; identity: Identity }
-  | { ok: false; reason: 'sin_ventana' | 'vencida' | 'consumida' | 'incorrecto' | 'agotada' };
+  | {
+      ok: false;
+      reason: 'sin_ventana' | 'vencida' | 'consumida' | 'incorrecto' | 'agotada' | 'repetida';
+    };
 
 const isOpen = (w: PairingWindow, now: number) =>
   w.closedAt === null && w.consumedAt === null && now < w.expiresAt;
@@ -65,6 +69,11 @@ export interface PairingAttempt {
   userId: string;
   personId?: string | undefined;
   code: string;
+  /**
+   * El `requestId` de la solicitud. Se marca como visto en la misma transacción que el intento:
+   * una copia (aunque llegue a la vez) no cuenta como otro intento ni consume la ventana.
+   */
+  requestId?: string | undefined;
 }
 
 /** Todo ocurre en una sola transacción: dos intentos a la vez no consumen la ventana dos veces. */
@@ -85,6 +94,13 @@ export async function attemptPairing(
       });
       return { ok: false, reason };
     };
+    if (attempt.requestId !== undefined) {
+      const requestHash = fingerprint('solicitud', attempt.requestId);
+      if (!tx.markSeen(requestHash, now, now + SEEN_TTL_MS)) {
+        tx.audit({ at: now, event: 'solicitud_repetida', draftId: null, jobId: null, code: null });
+        return { ok: false, reason: 'repetida' };
+      }
+    }
     const window = tx.getPairingWindow();
     if (!window) return fail('sin_ventana');
     if (window.consumedAt !== null) return fail('consumida');

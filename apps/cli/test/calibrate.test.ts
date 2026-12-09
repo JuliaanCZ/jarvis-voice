@@ -128,6 +128,63 @@ describe('jarvis calibrate start: lo que mide y lo que nunca hace', () => {
     expect(await s.finished).toBe(0);
   });
 
+  it('un requestId repetido es una sola muestra, aunque lleguen dos copias a la vez', async () => {
+    const s = await session();
+    await s.target('/probar process 1m');
+    const send = (requestId: string) => {
+      vi.setSystemTime(NOW + (s.tick() + 2_000));
+      const body = say('listo procesa', { at: Date.now(), skillId: MY_SKILL, requestId });
+      return postAlexa(s.port, body);
+    };
+    const samples = () => loadCalibrationData(join(s.home.directory, 'calibration.json')).samples;
+
+    const together = await Promise.all([send('r-1'), send('r-1')]);
+    expect(together.map((r) => r.status)).toEqual([200, 200]);
+    expect(together.map((r) => speech(r)).sort()).toEqual([
+      'Esa solicitud ya la había recibido; no hice nada más.',
+      'Recibí Dictar con el texto: listo procesa.',
+    ]);
+    expect(samples()).toHaveLength(1);
+
+    await send('r-1');
+    expect(samples()).toHaveLength(1);
+    await Promise.all([send('r-2'), send('r-3')]);
+    expect(samples()).toHaveLength(3);
+    s.input.push('/salir');
+    await s.finished;
+  });
+
+  it('una copia con firma inválida o de otra skill no gasta el ID ni mide', async () => {
+    const s = await session();
+    await s.target('/probar process 1m');
+    vi.setSystemTime(NOW + 2_000);
+    const body = say('listo procesa', { at: Date.now(), skillId: MY_SKILL, requestId: 'r-1' });
+    expect((await postAlexa(s.port, body, { sign: false })).status).toBe(400);
+    const foreign = say('listo procesa', { at: Date.now(), requestId: 'r-1' });
+    expect((await postAlexa(s.port, foreign)).status).toBe(400);
+    expect(existsSync(join(s.home.directory, 'calibration.json'))).toBe(false);
+    expect(speech(await postAlexa(s.port, body))).toContain('Recibí');
+    expect(loadCalibrationData(join(s.home.directory, 'calibration.json')).samples).toHaveLength(1);
+    s.input.push('/salir');
+    await s.finished;
+  });
+
+  it('un desconocido no mide aunque repita el ID de una muestra', async () => {
+    const s = await session();
+    await s.target('/probar process 1m');
+    vi.setSystemTime(NOW + 2_000);
+    const body = say('listo procesa', {
+      at: Date.now(),
+      skillId: MY_SKILL,
+      userId: 'otra',
+      requestId: 'r-1',
+    });
+    expect(speech(await postAlexa(s.port, body))).toBe(UNKNOWN_IDENTITY);
+    expect(existsSync(join(s.home.directory, 'calibration.json'))).toBe(false);
+    s.input.push('/salir');
+    await s.finished;
+  });
+
   it('sin núcleo: nada de lo dicho crea trabajos, borradores, propuestas ni eventos', async () => {
     const s = await session();
     await s.target('/probar process 1m');

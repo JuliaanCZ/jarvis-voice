@@ -15,3 +15,4 @@ export * from './runtime/fingerprint.js';
 export * from './outbox/index.js';
 export * from './identity/identity.js';
 export * from './identity/pairing.js';
+export * from './draft/replies.js';

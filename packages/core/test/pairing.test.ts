@@ -8,6 +8,7 @@ import {
   PAIRING_TTL_MS,
   pairingStatus,
   revokeIdentity,
+  SEEN_TTL_MS,
 } from '../src/index.js';
 import { harness } from './harness.js';
 
@@ -198,5 +199,78 @@ describe('revocar y consultar', () => {
     await openPairing(deps, () => 1234);
     await attemptPairing(deps, { userId: USER, code });
     expect((await pairingStatus(deps)).status).toBe('consumida');
+  });
+});
+
+describe('un requestId repetido no tiene efectos repetidos', () => {
+  const window = (h: Awaited<ReturnType<typeof setup>>['h']) =>
+    h.store.transaction((tx) => tx.getPairingWindow());
+
+  it('el mismo ID cuenta como un solo intento fallido', async () => {
+    const { h, deps } = await setup();
+    await openPairing(deps, () => 1234);
+    const bad = { userId: OTHER, code: '0000', requestId: 'r-1' };
+    expect(await attemptPairing(deps, bad)).toEqual({ ok: false, reason: 'incorrecto' });
+    for (let i = 0; i < 10; i += 1) {
+      expect(await attemptPairing(deps, bad)).toEqual({ ok: false, reason: 'repetida' });
+    }
+    expect((await window(h))?.failedAttempts).toBe(1);
+    // Con IDs distintos sí se gastan intentos.
+    await attemptPairing(deps, { ...bad, requestId: 'r-2' });
+    expect((await window(h))?.failedAttempts).toBe(2);
+  });
+
+  it('dos copias que llegan a la vez cuentan un solo intento', async () => {
+    const { h, deps } = await setup();
+    await openPairing(deps, () => 1234);
+    const bad = { userId: OTHER, code: '0000', requestId: 'r-1' };
+    const results = await Promise.all([attemptPairing(deps, bad), attemptPairing(deps, bad)]);
+    expect(results.map((r) => (r.ok ? 'ok' : r.reason)).sort()).toEqual(['incorrecto', 'repetida']);
+    expect((await window(h))?.failedAttempts).toBe(1);
+    const audit = (await h.audit()).filter((e) => e.event === 'emparejamiento_fallido');
+    expect(audit).toHaveLength(1);
+  });
+
+  it('cinco copias de un mismo error no agotan la ventana', async () => {
+    const { h, deps, identities } = await setup();
+    const { code } = await openPairing(deps, () => 1234);
+    await Promise.all(
+      Array.from({ length: MAX_PAIRING_ATTEMPTS }, () =>
+        attemptPairing(deps, { userId: OTHER, code: '0000', requestId: 'r-1' }),
+      ),
+    );
+    expect((await window(h))?.failedAttempts).toBe(1);
+    expect((await attemptPairing(deps, { userId: USER, code, requestId: 'r-2' })).ok).toBe(true);
+    expect(await identities()).toHaveLength(1);
+  });
+
+  it('la copia de un emparejamiento correcto no empareja de nuevo ni cambia la identidad', async () => {
+    const { h, deps, identities } = await setup();
+    const { code } = await openPairing(deps, () => 1234);
+    const good = { userId: USER, code, requestId: 'r-1' };
+    const results = await Promise.all([attemptPairing(deps, good), attemptPairing(deps, good)]);
+    expect(results.filter((r) => r.ok)).toHaveLength(1);
+    expect(await identities()).toHaveLength(1);
+    h.clock.advance(1_000);
+    expect(await attemptPairing(deps, good)).toEqual({ ok: false, reason: 'repetida' });
+    expect((await identities())[0]?.pairedAt).toBeLessThan(h.clock.now());
+  });
+
+  it('el ID se olvida pasados 10 minutos', async () => {
+    const { h, deps } = await setup();
+    await openPairing(deps, () => 1234);
+    const bad = { userId: OTHER, code: '0000', requestId: 'r-1' };
+    await attemptPairing(deps, bad);
+    h.clock.advance(SEEN_TTL_MS);
+    await openPairing(deps, () => 1234);
+    expect(await attemptPairing(deps, bad)).toEqual({ ok: false, reason: 'incorrecto' });
+  });
+
+  it('sin requestId el comportamiento es el de siempre', async () => {
+    const { h, deps } = await setup();
+    await openPairing(deps, () => 1234);
+    await attemptPairing(deps, { userId: OTHER, code: '0000' });
+    await attemptPairing(deps, { userId: OTHER, code: '0000' });
+    expect((await window(h))?.failedAttempts).toBe(2);
   });
 });

@@ -56,7 +56,7 @@ async function setup() {
       ? (result.body.response.outputSpeech?.ssml.replace(/<\/?speak>/g, '') ?? '')
       : `(${result.status})`;
   const identities = () => h.store.transaction((tx) => tx.listIdentities());
-  return { h, deps, post, heard, identities, turnos: () => turnos };
+  return { h, deps, endpoint, post, heard, identities, turnos: () => turnos };
 }
 
 describe('código dictado', () => {
@@ -209,5 +209,96 @@ describe('SEC-ID: una identidad desconocida solo puede emparejar', () => {
       await h.audit(),
     ]);
     for (const secret of [USER_ID, PERSON_ID, code]) expect(stored).not.toContain(secret);
+  });
+});
+
+describe('un requestId repetido no tiene efectos repetidos en el emparejamiento', () => {
+  const failedAttempts = (h: Awaited<ReturnType<typeof setup>>['h']) =>
+    h.store.transaction((tx) => tx.getPairingWindow()?.failedAttempts);
+
+  /** La misma solicitud, byte a byte, enviada varias veces. */
+  async function copies(
+    ctx: Awaited<ReturnType<typeof setup>>,
+    body: unknown,
+    count: number,
+    sign = true,
+  ) {
+    ctx.h.clock.advance(1_000);
+    vi.setSystemTime(ctx.h.clock.now());
+    const text = JSON.stringify(body);
+    return Promise.all(
+      Array.from({ length: count }, () =>
+        ctx.endpoint.process(text, sign ? signedHeaders(text) : {}),
+      ),
+    );
+  }
+
+  it('dos copias simultáneas de un código incorrecto cuentan un solo intento', async () => {
+    const ctx = await setup();
+    await openPairing(ctx.deps, () => 4821);
+    const body = say('0000', {
+      at: ctx.h.clock.now() + 1_000,
+      requestId: 'amzn1.echo-api.request.fija',
+    });
+    const results = await copies(ctx, body, 2);
+    expect(results.every((r) => r.status === 200)).toBe(true);
+    expect(await failedAttempts(ctx.h)).toBe(1);
+    // Y una copia posterior tampoco.
+    await copies(ctx, body, 3);
+    expect(await failedAttempts(ctx.h)).toBe(1);
+  });
+
+  it('seis copias del mismo error no cierran la ventana: el código correcto aún sirve', async () => {
+    const ctx = await setup();
+    const { code } = await openPairing(ctx.deps, () => 4821);
+    await copies(ctx, say('0000', { at: ctx.h.clock.now() + 1_000, requestId: 'r-mala' }), 6);
+    expect(await failedAttempts(ctx.h)).toBe(1);
+    expect(ctx.heard(await ctx.post((at) => say(code, { at })))).toBe(PAIRED);
+  });
+
+  it('copias simultáneas de la solicitud correcta emparejan una vez y no repiten nada', async () => {
+    const ctx = await setup();
+    const { code } = await openPairing(ctx.deps, () => 4821);
+    const results = await copies(
+      ctx,
+      say(code, { at: ctx.h.clock.now() + 1_000, requestId: 'r-buena', personId: PERSON_ID }),
+      2,
+    );
+    const spoken = results.map((r) => (r.status === 200 ? r.body.response.outputSpeech?.ssml : ''));
+    expect(spoken.filter((s) => s?.includes(PAIRED))).toHaveLength(1);
+    expect(spoken.filter((s) => s?.includes('ya la había recibido'))).toHaveLength(1);
+    expect(await ctx.identities()).toHaveLength(1);
+    expect((await ctx.h.audit()).filter((e) => e.event === 'emparejamiento_ok')).toHaveLength(1);
+  });
+
+  it('repetir después del emparejamiento la solicitud con el código no llega al núcleo', async () => {
+    const ctx = await setup();
+    const { code } = await openPairing(ctx.deps, () => 4821);
+    const body = say(code, { at: ctx.h.clock.now() + 1_000, requestId: 'r-buena' });
+    await copies(ctx, body, 1);
+    const [replay] = await copies(ctx, body, 1);
+    expect(replay?.status).toBe(200);
+    expect(ctx.heard(replay!)).toContain('ya la había recibido');
+    expect(await ctx.h.drafts()).toEqual([]);
+  });
+
+  it('una copia falsificada no gasta el ID: la verdadera se atiende', async () => {
+    const ctx = await setup();
+    await openPairing(ctx.deps, () => 4821);
+    const body = say('0000', { at: ctx.h.clock.now() + 1_000, requestId: 'r-1' });
+    const [forged] = await copies(ctx, body, 1, false);
+    expect(forged).toEqual({ status: 400, reason: 'firma' });
+    expect(await failedAttempts(ctx.h)).toBe(0);
+    await copies(ctx, body, 1);
+    expect(await failedAttempts(ctx.h)).toBe(1);
+  });
+
+  it('IDs distintos siguen contando como intentos distintos', async () => {
+    const ctx = await setup();
+    await openPairing(ctx.deps, () => 4821);
+    for (const id of ['a', 'b', 'c']) {
+      await ctx.post((at) => say('0000', { at, requestId: id }));
+    }
+    expect(await failedAttempts(ctx.h)).toBe(3);
   });
 });

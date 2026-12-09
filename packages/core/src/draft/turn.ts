@@ -107,7 +107,8 @@ class NeedsLookup extends Error {
 
 type Lookups = ReadonlyMap<string, boolean | 'desconocido'>;
 
-const SEEN_TTL_MS = 10 * 60_000;
+/** Cuánto se recuerda un `requestId` ya atendido: una copia que llegue después no tiene efecto. */
+export const SEEN_TTL_MS = 10 * 60_000;
 /** Órdenes que no cambian nada o solo retiran preguntas: se atienden aunque lleguen tarde. */
 const HARMLESS: ReadonlySet<Command> = new Set(['cancelar', 'ayuda', 'respuesta_suelta']);
 
