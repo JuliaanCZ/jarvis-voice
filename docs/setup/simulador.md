@@ -1,0 +1,102 @@
+# Simulador del diálogo
+
+`jarvis simulate` prueba el diálogo de Jarvis escribiendo en la terminal. Todo es ficticio: no usa red,
+cuentas, Alexa ni IA. Un **ejecutor de prueba** recibe los trabajos autorizados y solo registra que
+llegaron.
+
+## Probarlo
+
+```powershell
+pnpm install                        # la primera vez; ver desarrollo.md si no tienes pnpm
+pnpm jarvis simulate
+```
+
+Escribe como si hablaras. Con el proveedor ficticio ya elegido, esta conversación crea un trabajo:
+
+```
+> organizar una mudanza pequeña
+Jarvis: Anotado. ¿Hay algo más que quieras agregar?
+> listo, procesa
+Jarvis: Recibido; el envío a IA llegará en una versión posterior.
+```
+
+`/ayuda` lista los controles y `/salir` termina. Usa `/salir` en lugar de Ctrl+C: con `pnpm` en Windows,
+Ctrl+C puede preguntar «¿Desea terminar el trabajo por lotes?».
+
+## Qué decir
+
+| Frase                                           | Efecto                                                                   |
+| ----------------------------------------------- | ------------------------------------------------------------------------ |
+| cualquier texto                                 | Se guarda como un fragmento y Jarvis pregunta «¿hay algo más?»           |
+| `borra lo último`                               | Marca el último fragmento como borrado                                   |
+| `corrige lo último`                             | El texto siguiente lo reemplaza                                          |
+| `¿qué entendiste?`                              | Lee los fragmentos vigentes, hasta 600 caracteres                        |
+| `continúa`                                      | Retoma el borrador, o lee un pedido sin enviar y pregunta «¿lo envío?»   |
+| `cancela`                                       | Cierra la escucha y conserva el borrador                                 |
+| `descarta el borrador` y luego `sí, descártalo` | Descarta; sin la segunda frase no pasa nada                              |
+| `listo, procesa`                                | Crea el trabajo, solo si «¿hay algo más?» sigue vigente para esa versión |
+| `reintenta` y luego `listo, procesa`            | Prepara y envía otro intento de un pedido que no se completó             |
+
+«Sí», «no» y «listo» solos no autorizan nada, y una frase de control dentro de un texto más largo es
+texto.
+
+## Controles del simulador
+
+| Control                        | Para qué sirve                                                  |
+| ------------------------------ | --------------------------------------------------------------- |
+| `/inicio`                      | Abrir Jarvis (sesión nueva): avisa de lo pendiente              |
+| `/silencio`                    | No decir nada: termina el turno de escucha                      |
+| `/estado`                      | Borradores y trabajos, sin contenido                            |
+| `/proveedor ficticio\|ninguno` | Elegir el proveedor del escenario                               |
+| `/pausar` y `/reanudar`        | Dejar los trabajos en cola y volver a ejecutarlos               |
+| `/fallar`                      | Hacer fallar el siguiente envío, para probar `reintenta`        |
+| `/reiniciar`                   | Reiniciar el proceso: época nueva                               |
+| `/suspender`                   | Suspender el equipo 31 s: época nueva                           |
+| `/desconectar`                 | Perder la red dos veces: época nueva                            |
+| `/avanzar 20m`                 | Dejar pasar el tiempo (`s`, `m` o `h`) con el proceso encendido |
+| `/tarde <frase>`               | La frase llega con 7 s de retraso y no hace nada                |
+| `/repetir`                     | Repetir la última solicitud con el mismo ID                     |
+
+Para ver las épocas: `listo, procesa`, luego `/pausar`, `/reiniciar` y `/inicio`. El pedido ya no se
+envía solo: Jarvis lo lee y pide un nuevo «listo, procesa». Repítelo con `/reanudar` y habrá un solo
+envío.
+
+## El guion de demostración
+
+```powershell
+pnpm exec vitest run apps/cli/test/simulate.test.ts
+```
+
+Ejecuta `test/e2e/escenarios/borrador-basico.txt` y exige que la salida sea idéntica a
+`borrador-basico.esperado.txt`. Para ver esa salida:
+
+```powershell
+pnpm --silent jarvis simulate --script test/e2e/escenarios/borrador-basico.txt
+```
+
+Sin `--silent`, `pnpm` añade líneas de encabezado. No redirijas la salida con `>` en Windows
+PowerShell 5.1: la guarda en UTF-16 y compararla con el archivo esperado fallaría aunque el contenido
+sea igual.
+
+## Almacenamiento persistente (solo Windows, a mano)
+
+Por defecto el simulador usa memoria y una clave que desaparece al terminar. Para probar SQLite
+cifrado con la clave de Windows:
+
+```powershell
+pnpm jarvis keys init --backend dpapi        # crea la clave en el Administrador de credenciales
+pnpm jarvis doctor                           # debe mostrar: ok clave: presente en el Administrador…
+pnpm jarvis simulate --db data\simulador.db
+```
+
+Escribe algo, sal con `/salir`, vuelve a ejecutar el mismo comando y di `continúa`: el borrador se
+recupera. `keys init` no sobrescribe una clave existente. Para olvidarla, borra la credencial
+`clave-maestra.jarvis` en el Administrador de credenciales de Windows; los datos cifrados quedan
+ilegibles. La carpeta `data/` no se versiona.
+
+`keys init` comprueba, con `cmdkey`, que la credencial figura de verdad en el almacén de Windows y no
+en uno en memoria de la librería. Si no, la retira y falla. Estas dos comprobaciones nunca se ejecutan
+en el CI.
+
+Con `JARVIS_SIN_ALMACEN_DEL_SISTEMA=1` el almacén real queda desactivado, y `--db` y
+`keys init --backend dpapi` fallan con «clave maestra no disponible».

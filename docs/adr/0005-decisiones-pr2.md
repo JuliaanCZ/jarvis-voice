@@ -38,3 +38,12 @@ afecten al plan. También hay puntos del plan que admiten más de una lectura.
 - La persistencia `Enterprise` puede sincronizar la credencial en una cuenta de dominio con perfiles
   móviles.
 - Cualquier programa que se ejecute con el mismo usuario de Windows puede leer la credencial.
+
+## Añadido durante la implementación
+
+- `JARVIS_SIN_ALMACEN_DEL_SISTEMA=1` desactiva el almacén de claves de Windows. Solo puede negar el
+  acceso. Las pruebas automáticas lo activan, para que ninguna toque el Administrador de credenciales.
+- Los umbrales de cobertura (90 %) se aplican a `core`, `security` y los dos almacenamientos.
+- `hookTimeout` pasa a 30 s, igual que `testTimeout`: con más procesos de la CLI en paralelo, el
+  `beforeAll` de las reglas de Gitleaks superaba los 10 s por defecto.
+- `test/no-network.test.ts` comprueba que ningún paquete importa módulos de red.

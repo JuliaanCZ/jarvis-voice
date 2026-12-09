@@ -18,4 +18,8 @@ ejecutarse cuando la persona ya no la espera (plan §5.4.1).
 ## Consecuencias
 
 - Tras un corte, la persona confirma de nuevo aunque haya pasado poco tiempo.
-- Nada de esto está implementado en PR-1; empieza en PR-2.
+- La implementación empieza en PR-2 (`packages/core/src/runtime`). El almacenamiento guarda la época
+  vigente y cada autorización guarda la suya.
+- El reloj de pared se vigila cada 5 s y antes de cada operación: quien aloje el núcleo debe llamar a
+  `tick()` con ese ritmo. Sin esas llamadas, un silencio largo se interpreta como una suspensión.
+- Falta el runner remoto de la nube (PR-16) y el puente (PR-13).
