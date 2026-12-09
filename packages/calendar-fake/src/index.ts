@@ -7,8 +7,11 @@ import {
   CalendarConflictError,
   CalendarNetworkError,
   CalendarTimeoutError,
+  CalendarWriteRefusedError,
+  type CalendarCall,
   type CalendarEvent,
   type CalendarPort,
+  type InsertCall,
   type NewCalendarEvent,
 } from '@jarvis/core';
 
@@ -70,7 +73,15 @@ export class FakeCalendar implements CalendarPort {
 
   /* ---------- puerto ---------- */
 
-  async insert(calendarId: string, event: NewCalendarEvent): Promise<CalendarEvent> {
+  async insert(
+    calendarId: string,
+    event: NewCalendarEvent,
+    call: InsertCall = {},
+  ): Promise<CalendarEvent> {
+    if (call.signal?.aborted) throw new CalendarTimeoutError();
+    // Igual que el calendario real: la última comprobación va justo antes de enviar.
+    const refusal = await call.beforeSend?.();
+    if (refusal !== undefined && refusal !== null) throw new CalendarWriteRefusedError(refusal);
     const fault = this.#armed('insert');
     if (fault === 'network_down') throw new CalendarNetworkError();
     if (fault === 'timeout') throw new CalendarTimeoutError();
@@ -88,22 +99,31 @@ export class FakeCalendar implements CalendarPort {
     return copy(stored);
   }
 
-  async get(calendarId: string, eventId: string): Promise<CalendarEvent | null> {
-    this.#throwIfDown('get');
+  async get(
+    calendarId: string,
+    eventId: string,
+    call: CalendarCall = {},
+  ): Promise<CalendarEvent | null> {
+    this.#throwIfDown('get', call);
     return copy(this.#events.get(this.#key(calendarId, eventId)) ?? null);
   }
 
-  async findByDedupe(calendarId: string, dedupe: string): Promise<CalendarEvent[]> {
-    this.#throwIfDown('findByDedupe');
+  async findByDedupe(
+    calendarId: string,
+    dedupe: string,
+    call: CalendarCall = {},
+  ): Promise<CalendarEvent[]> {
+    this.#throwIfDown('findByDedupe', call);
     return this.#confirmed(calendarId).filter((e) => e.properties['jv_dedupe'] === dedupe);
   }
 
-  async list(calendarId: string): Promise<CalendarEvent[]> {
-    this.#throwIfDown('list');
+  async list(calendarId: string, call: CalendarCall = {}): Promise<CalendarEvent[]> {
+    this.#throwIfDown('list', call);
     return this.#confirmed(calendarId);
   }
 
-  #throwIfDown(operation: Operation): void {
+  #throwIfDown(operation: Operation, call: CalendarCall): void {
+    if (call.signal?.aborted) throw new CalendarTimeoutError();
     const fault = this.#armed(operation);
     if (fault === 'network_down') throw new CalendarNetworkError();
     if (fault) throw new CalendarTimeoutError();

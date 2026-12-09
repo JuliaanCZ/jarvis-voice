@@ -28,11 +28,25 @@ export interface CalendarEvent {
 
 export type NewCalendarEvent = Omit<CalendarEvent, 'etag' | 'status'>;
 
+export type CalendarErrorCode =
+  /** El identificador ya existe (también si el evento fue cancelado). */
+  | 'conflicto'
+  /** El cambio pudo aplicarse o no: se verifica con el mismo identificador antes de repetir. */
+  | 'incierto'
+  /** No hubo conexión; igual que `incierto` si ya se había enviado algo. */
+  | 'sin_red'
+  /** La escritura se detuvo antes de enviarse: la autorización ya no valía. */
+  | 'no_enviado'
+  /** El calendario exige una autorización nueva; no se aplicó nada. */
+  | 'autorizacion'
+  /** El calendario rechazó la solicitud de forma definitiva; no se aplicó nada. */
+  | 'rechazado';
+
 /** Error del calendario; el código dice si el cambio pudo haberse aplicado. */
 export class CalendarError extends Error {
   constructor(
     message: string,
-    readonly code: 'conflicto' | 'incierto' | 'sin_red',
+    readonly code: CalendarErrorCode,
   ) {
     super(message);
     this.name = 'CalendarError';
@@ -47,10 +61,18 @@ export class CalendarConflictError extends CalendarError {
   }
 }
 
-/** La respuesta no llegó: el cambio pudo aplicarse o no. */
-export class CalendarTimeoutError extends CalendarError {
+/** La respuesta no llegó o no se pudo interpretar: el cambio pudo aplicarse o no. */
+export class CalendarUncertainError extends CalendarError {
+  constructor(message = 'el resultado en el calendario es incierto') {
+    super(message, 'incierto');
+    this.name = 'CalendarUncertainError';
+  }
+}
+
+/** La respuesta no llegó a tiempo: el cambio pudo aplicarse o no. */
+export class CalendarTimeoutError extends CalendarUncertainError {
   constructor() {
-    super('el calendario no respondió a tiempo', 'incierto');
+    super('el calendario no respondió a tiempo');
     this.name = 'CalendarTimeoutError';
   }
 }
@@ -63,16 +85,59 @@ export class CalendarNetworkError extends CalendarError {
   }
 }
 
+/** Nada se envió: la comprobación de último momento negó el permiso de escribir. */
+export class CalendarWriteRefusedError extends CalendarError {
+  constructor(readonly reason: string) {
+    super('la escritura no se envió: ya no estaba autorizada', 'no_enviado');
+    this.name = 'CalendarWriteRefusedError';
+  }
+}
+
+/** El servicio pide autorizar de nuevo; mientras tanto la integración queda detenida. */
+export class CalendarAuthError extends CalendarError {
+  constructor() {
+    super('el calendario exige una autorización nueva', 'autorizacion');
+    this.name = 'CalendarAuthError';
+  }
+}
+
+/** Por qué se rechazó una solicitud; texto enumerado, nunca el mensaje del servicio. */
+export type RejectionReason =
+  'solicitud_invalida' | 'prohibido' | 'destino_no_disponible' | 'cuota';
+
+/** El calendario rechazó la solicitud y no se repite con los mismos datos. */
+export class CalendarRejectedError extends CalendarError {
+  constructor(readonly reason: RejectionReason) {
+    super(`el calendario rechazó la solicitud (${reason})`, 'rechazado');
+    this.name = 'CalendarRejectedError';
+  }
+}
+
+/** Opciones de cualquier llamada: la señal corta la espera, no deshace lo ya enviado. */
+export interface CalendarCall {
+  signal?: AbortSignal;
+}
+
+export interface InsertCall extends CalendarCall {
+  /**
+   * Se llama justo antes de enviar, cuando ya se tiene todo lo necesario (credenciales
+   * renovadas incluidas). Devuelve `null` si todavía se puede escribir o el motivo por el que ya no.
+   */
+  beforeSend?: () => Promise<string | null>;
+}
+
 export interface CalendarPort {
   readonly backend: 'fake' | 'google';
+  /** ¿Atiende este calendario? Sin este método, atiende cualquiera (el simulado). */
+  serves?(calendarId: string): boolean;
   /** Lanza `CalendarConflictError` si el identificador ya existe, aunque el evento esté cancelado. */
-  insert(calendarId: string, event: NewCalendarEvent): Promise<CalendarEvent>;
+  insert(calendarId: string, event: NewCalendarEvent, call?: InsertCall): Promise<CalendarEvent>;
   /** Un evento cancelado se devuelve con `status: 'cancelled'`; uno que nunca existió, `null`. */
-  get(calendarId: string, eventId: string): Promise<CalendarEvent | null>;
+  get(calendarId: string, eventId: string, call?: CalendarCall): Promise<CalendarEvent | null>;
   /** Eventos no cancelados con esa clave de duplicado (`privateExtendedProperty=jv_dedupe=…`). */
-  findByDedupe(calendarId: string, dedupe: string): Promise<CalendarEvent[]>;
+  findByDedupe(calendarId: string, dedupe: string, call?: CalendarCall): Promise<CalendarEvent[]>;
   /** Eventos no cancelados, por hora de inicio. */
-  list(calendarId: string): Promise<CalendarEvent[]>;
+  list(calendarId: string, call?: CalendarCall): Promise<CalendarEvent[]>;
 }
 
 /** Colores por tipo (los identificadores de color de Google Calendar). */

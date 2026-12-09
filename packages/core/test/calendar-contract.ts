@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it } from 'vitest';
 
 import {
   CalendarConflictError,
+  CalendarTimeoutError,
+  CalendarWriteRefusedError,
   eventSummary,
   toCalendarEvent,
   type CalendarEvent,
@@ -142,6 +144,43 @@ export function describeCalendarContract(name: string, open: () => Promise<Calen
       await calendar.insert(CALENDAR, sampleEvent(2, at('2026-12-25T10:00:00.000Z')));
       await cancel(CALENDAR, 'jv0002');
       expect((await calendar.list(CALENDAR)).map((e) => e.id)).toEqual(['jv0001', 'jv0003']);
+    });
+
+    it('la comprobación previa se llama una vez, justo antes de escribir', async () => {
+      const calls: string[] = [];
+      await calendar.insert(CALENDAR, sampleEvent(1), {
+        beforeSend: async () => {
+          calls.push('antes');
+          return null;
+        },
+      });
+      expect(calls).toEqual(['antes']);
+      expect(await calendar.get(CALENDAR, 'jv0001')).not.toBeNull();
+    });
+
+    it('si la comprobación previa niega el permiso, no se escribe nada', async () => {
+      const refused = calendar.insert(CALENDAR, sampleEvent(1), {
+        beforeSend: async () => 'cambio_de_epoca',
+      });
+      await expect(refused).rejects.toBeInstanceOf(CalendarWriteRefusedError);
+      await expect(refused).rejects.toMatchObject({
+        code: 'no_enviado',
+        reason: 'cambio_de_epoca',
+      });
+      expect(await calendar.get(CALENDAR, 'jv0001')).toBeNull();
+      // Nada quedó a medias: el mismo identificador se puede usar después.
+      await calendar.insert(CALENDAR, sampleEvent(1));
+    });
+
+    it('una señal ya cancelada deja el resultado incierto y no escribe', async () => {
+      const stopped = AbortSignal.abort();
+      await expect(
+        calendar.insert(CALENDAR, sampleEvent(1), { signal: stopped }),
+      ).rejects.toBeInstanceOf(CalendarTimeoutError);
+      await expect(calendar.get(CALENDAR, 'jv0001', { signal: stopped })).rejects.toBeInstanceOf(
+        CalendarTimeoutError,
+      );
+      expect(await calendar.get(CALENDAR, 'jv0001')).toBeNull();
     });
 
     it('entrega copias: cambiarlas no cambia lo guardado', async () => {

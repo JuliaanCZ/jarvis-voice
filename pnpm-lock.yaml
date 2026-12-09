@@ -102,6 +102,15 @@ importers:
         specifier: workspace:*
         version: link:../core
 
+  packages/calendar-google:
+    dependencies:
+      '@jarvis/core':
+        specifier: workspace:*
+        version: link:../core
+      '@jarvis/security':
+        specifier: workspace:*
+        version: link:../security
+
   packages/config:
     dependencies:
       yaml:
