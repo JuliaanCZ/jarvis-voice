@@ -79,3 +79,20 @@ describe('jarvis doctor', () => {
     }
   });
 });
+
+describe('jarvis skill render (proceso real)', () => {
+  it('imprime el modelo y rechaza opciones de otro comando', () => {
+    const run = (...args: string[]) =>
+      spawnSync(process.execPath, ['--conditions=jarvis-source', '--import', 'tsx', CLI, ...args], {
+        cwd: ROOT,
+        encoding: 'utf8',
+      });
+    const ok = run('skill', 'render', '--file', 'config/demo.config.yaml');
+    expect(ok.status).toBe(0);
+    expect(JSON.parse(ok.stdout).interactionModel.languageModel.invocationName).toBe(
+      'asistente jarvis',
+    );
+    expect(run('skill', 'render', '--strict').status).toBe(2);
+    expect(run('skill').status).toBe(2);
+  });
+});

@@ -3,8 +3,10 @@ export { checkInvocationName } from './invocation-name.js';
 export { SUPPORTED_LOCALES } from './locale.js';
 export {
   ConfigReadError,
+  loadConfigFile,
   validateConfigFile,
   validateConfigText,
+  type LoadedConfig,
   type ValidateOptions,
 } from './load.js';
 export { normalizePhrase } from './phrases.js';

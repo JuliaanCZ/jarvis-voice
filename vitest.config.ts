@@ -17,6 +17,7 @@ export default defineConfig({
         'packages/config/src/**': { lines: 90, branches: 90 },
         'packages/core/src/**': { lines: 90, branches: 90 },
         'packages/security/src/**': { lines: 90, branches: 90 },
+        'packages/alexa/src/**': { lines: 90, branches: 90 },
         'packages/calendar-fake/src/**': { lines: 90, branches: 90 },
         'packages/store-memory/src/**': { lines: 90, branches: 90 },
         'packages/store-sqlite/src/**': { lines: 90, branches: 90 },

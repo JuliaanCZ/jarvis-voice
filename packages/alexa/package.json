@@ -1,0 +1,22 @@
+{
+  "name": "@jarvis/alexa",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "jarvis-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@jarvis/core": "workspace:*",
+    "ask-sdk-express-adapter": "2.14.0",
+    "ask-sdk-model": "1.86.0",
+    "zod": "4.6.7"
+  }
+}

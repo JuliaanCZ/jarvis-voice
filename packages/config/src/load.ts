@@ -8,7 +8,9 @@ import { safeText, type Finding, type ValidationResult } from './report.js';
 import {
   checkRules,
   checkSchema,
+  configSchema,
   EXAMPLE_INSTALLATION_ID,
+  type JarvisConfig,
   valueAt,
   ZERO_SKILL_ID,
 } from './schema.js';
@@ -123,4 +125,31 @@ export function validateConfigFile(
     throw new ConfigReadError(file);
   }
   return validateConfigText(text, { ...options, baseDir: dirname(resolve(file)) });
+}
+
+export interface LoadedConfig {
+  result: ValidationResult;
+  /** Solo si el resultado es válido. */
+  config?: JarvisConfig;
+  /** Carpeta del archivo: contra ella se resuelven las rutas relativas (`calibrationFile`). */
+  baseDir: string;
+}
+
+/** Valida el archivo y, si es válido, devuelve también la configuración ya interpretada. */
+export function loadConfigFile(
+  file: string,
+  options: Omit<ValidateOptions, 'baseDir'> = {},
+): LoadedConfig {
+  let text: string;
+  try {
+    text = readFileSync(file, 'utf8');
+  } catch {
+    throw new ConfigReadError(file);
+  }
+  const baseDir = dirname(resolve(file));
+  const result = validateConfigText(text, { ...options, baseDir });
+  if (!result.ok) return { result, baseDir };
+  const parsed = parseYaml(text);
+  const config = 'value' in parsed ? configSchema.parse(parsed.value) : undefined;
+  return config ? { result, config, baseDir } : { result, baseDir };
 }
