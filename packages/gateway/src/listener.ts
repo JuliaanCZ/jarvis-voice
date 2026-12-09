@@ -57,13 +57,7 @@ export async function startListener(
       try {
         const body = await readBody(request);
         if (body === 'grande') {
-          send(
-            response,
-            await gateway.handle({
-              ...fromRequest(request),
-              body: Buffer.alloc(MAX_BODY_BYTES + 1),
-            }),
-          );
+          send(response, gateway.tooLarge());
           request.destroy();
           return;
         }
@@ -85,9 +79,7 @@ export async function startListener(
       resolve();
     });
   });
-  const address = server.address();
-  const port =
-    typeof address === 'object' && address ? address.port : (options.port ?? DEFAULT_PORT);
+  const { port } = server.address() as { port: number };
   return {
     server,
     port,

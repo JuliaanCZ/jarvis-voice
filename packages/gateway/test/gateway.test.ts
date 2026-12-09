@@ -239,6 +239,61 @@ describe('registros: sin texto dictado, cuerpos ni cabeceras', () => {
   });
 });
 
+describe('el listener: cuerpos sin Content-Length y fallos', () => {
+  it('corta un cuerpo por partes que pasa de 64 KB con 413', async () => {
+    vi.useRealTimers();
+    const { gateway, logs } = await setup();
+    const listener = await startListener(gateway, { port: 0 });
+    try {
+      const status = await new Promise<number>((resolve, reject) => {
+        const req = httpRequest(
+          {
+            host: LISTEN_HOST,
+            port: listener.port,
+            method: 'POST',
+            path: '/alexa',
+            headers: { 'transfer-encoding': 'chunked' },
+          },
+          (res) => {
+            res.resume();
+            resolve(res.statusCode ?? 0);
+          },
+        );
+        req.on('error', reject);
+        req.write('x'.repeat(40_000));
+        req.write('x'.repeat(40_000));
+        req.end();
+      });
+      expect(status).toBe(413);
+      expect(logs).toContain('413 tamano');
+    } finally {
+      await listener.close();
+    }
+  });
+
+  it('un fallo inesperado responde 500 vacío', async () => {
+    vi.useRealTimers();
+    const broken = {
+      precheck: () => undefined,
+      tooLarge: () => ({ status: 413, headers: {}, body: '' }),
+      handle: async () => {
+        throw new Error('texto dictado secreto');
+      },
+    } as unknown as Gateway;
+    const listener = await startListener(broken, { port: 0 });
+    try {
+      const response = await fetch(`http://${LISTEN_HOST}:${listener.port}/alexa`, {
+        method: 'POST',
+        body: '{}',
+      });
+      expect(response.status).toBe(500);
+      expect(await response.text()).toBe('');
+    } finally {
+      await listener.close();
+    }
+  });
+});
+
 describe('el listener real, solo en el bucle local', () => {
   const call = (
     port: number,

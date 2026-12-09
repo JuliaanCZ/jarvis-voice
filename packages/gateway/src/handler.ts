@@ -75,6 +75,11 @@ export class Gateway {
     return undefined;
   }
 
+  /** El cuerpo pasó del tope mientras se leía (sin Content-Length). */
+  tooLarge(): GatewayResponse {
+    return this.#done(empty(413), 'tamano');
+  }
+
   async handle(request: GatewayRequest): Promise<GatewayResponse> {
     const early = this.precheck(request.method, request.url, request.headers);
     if (early) return early;

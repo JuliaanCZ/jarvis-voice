@@ -11,7 +11,11 @@ export class SlidingWindowLimiter {
   /** `true` si la solicitud cabe; una rechazada no cuenta contra el límite. */
   allow(): boolean {
     const now = this.now();
-    while (this.#hits.length > 0 && now - (this.#hits[0] ?? now) >= this.windowMs) {
+    for (
+      let first = this.#hits[0];
+      first !== undefined && now - first >= this.windowMs;
+      first = this.#hits[0]
+    ) {
       this.#hits.shift();
     }
     if (this.#hits.length >= this.max) return false;

@@ -55,8 +55,13 @@ fijaba o lo que la implementación obligó a precisar.
 8. **Solo se escucha en 127.0.0.1.** El único archivo con un socket de escucha es
    `packages/gateway/src/listener.ts`; la dirección está fija en el código y la prueba de no-red lo
    comprueba, junto con que ningún otro archivo escucha.
-9. **`personId` solo se mide.** El servicio registra si Alexa lo entregó (D-6), sin exigirlo ni
-   comparar con él. El resultado se anota en la prueba física.
+9. **El verificador oficial sale a Internet.** `SkillRequestSignatureVerifier` descarga de
+   `s3.amazonaws.com` la cadena de certificados de Amazon que indica la solicitud (con las comprobaciones
+   de host, ruta y puerto del propio verificador). Es la única salida del gateway y viene de la
+   dependencia oficial, no del código de Jarvis: la prueba de no-red revisa solo el código propio y las
+   pruebas automáticas usan una firma simulada que existe únicamente en `packages/alexa/test`.
+10. **`personId` solo se mide.** El servicio registra si Alexa lo entregó (D-6), sin exigirlo ni
+    comparar con él. El resultado se anota en la prueba física.
 
 ## Puntos abiertos (se comprueban con el Echo)
 

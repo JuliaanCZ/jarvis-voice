@@ -28,18 +28,24 @@ pnpm jarvis doctor
 pnpm jarvis simulate
 ```
 
-El simulador se explica en [la guía](docs/setup/simulador.md).
+El simulador se explica en [la guía](docs/setup/simulador.md). Para probar con un Echo real (Amazon y
+Tailscale), sigue [esta guía](docs/setup/echo-real.md).
 
-| Comando                                          | Qué hace                              |
-| ------------------------------------------------ | ------------------------------------- |
-| `pnpm verify`                                    | Formato, lint, tipos, pruebas y build |
-| `pnpm test:coverage`                             | Pruebas con umbrales de cobertura     |
-| `pnpm secrets:scan`                              | Gitleaks sobre el historial           |
-| `pnpm jarvis config validate [--strict][--json]` | Valida una configuración (`--file`)   |
-| `pnpm jarvis doctor`                             | Revisa el entorno, en solo lectura    |
-| `pnpm jarvis simulate [--script <archivo>]`      | Probar el diálogo en la terminal      |
-| `pnpm jarvis calendar list [--db <ruta>]`        | Listar el calendario simulado         |
-| `pnpm jarvis keys init --backend dpapi`          | Crear la clave maestra en Windows     |
+| Comando                                                   | Qué hace                               |
+| --------------------------------------------------------- | -------------------------------------- |
+| `pnpm verify`                                             | Formato, lint, tipos, pruebas y build  |
+| `pnpm test:coverage`                                      | Pruebas con umbrales de cobertura      |
+| `pnpm secrets:scan`                                       | Gitleaks sobre el historial            |
+| `pnpm jarvis config validate [--strict][--json]`          | Valida una configuración (`--file`)    |
+| `pnpm jarvis doctor`                                      | Revisa el entorno, en solo lectura     |
+| `pnpm jarvis simulate [--script <archivo>]`               | Probar el diálogo en la terminal       |
+| `pnpm jarvis calendar list [--db <ruta>] [--file <ruta>]` | Listar el calendario simulado          |
+| `pnpm jarvis skill render [--file][--out]`                | Generar el modelo de la skill es-US    |
+| `pnpm jarvis gateway --db <ruta> [--file]`                | Gateway operativo (exige `--strict`)   |
+| `pnpm jarvis pair [status                                 | revoke --id] --db`                     | Emparejar, listar o revocar un Echo |
+| `pnpm jarvis calibrate start                              | report`                                | Calibrar las frases en el Echo      |
+| `pnpm jarvis status --db <ruta> [--file]`                 | Contar identidades, trabajos y eventos |
+| `pnpm jarvis keys init --backend dpapi`                   | Crear la clave maestra en Windows      |
 
 Códigos de salida de `config validate`: 0 válida, 1 inválida, 2 archivo ilegible o argumentos
 incorrectos. `simulate`, `calendar list` y `keys init` usan 0 bien, 1 clave o almacenamiento no disponible, 2 argumentos

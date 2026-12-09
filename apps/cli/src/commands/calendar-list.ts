@@ -1,4 +1,9 @@
-import { EXAMPLE_INSTALLATION_ID } from '@jarvis/config';
+import {
+  ConfigReadError,
+  EXAMPLE_INSTALLATION_ID,
+  formatResult,
+  loadConfigFile,
+} from '@jarvis/config';
 import { formatCalendar } from '@jarvis/core';
 import {
   DecryptionError,
@@ -14,9 +19,15 @@ import { SIMULATOR_CALENDAR } from './simulate.js';
 
 export interface CalendarListCommand {
   db?: string | undefined;
+  /**
+   * La configuración de una instalación propia (la del gateway): de ahí salen el identificador de
+   * instalación, con el que se cifra el calendario, y el nombre del calendario. Sin ella se usa la
+   * demostración del simulador.
+   */
+  file?: string | undefined;
 }
 
-/** Códigos de salida: 0 bien, 1 clave o archivo no utilizable. Solo lee. */
+/** Códigos de salida: 0 bien, 1 clave, configuración o archivo no utilizable, 2 configuración ilegible. Solo lee. */
 export async function calendarList(
   command: CalendarListCommand,
   output: Output,
@@ -30,14 +41,27 @@ export async function calendarList(
     );
     return 0;
   }
+  let installationId = EXAMPLE_INSTALLATION_ID;
+  let calendarName = SIMULATOR_CALENDAR;
   try {
-    const { cipher } = deriveKeys(await persistentKey().getKey(), EXAMPLE_INSTALLATION_ID);
-    const calendar = loadCalendar(calendarFile(command.db), cipher, EXAMPLE_INSTALLATION_ID);
-    output.out(
-      formatCalendar(SIMULATOR_CALENDAR, await calendar.list(SIMULATOR_CALENDAR)).join('\n'),
-    );
+    if (command.file !== undefined) {
+      const { config, result } = loadConfigFile(command.file);
+      if (!config) {
+        output.err(formatResult(result));
+        return 1;
+      }
+      installationId = config.installation.id;
+      calendarName = config.calendar.name;
+    }
+    const { cipher } = deriveKeys(await persistentKey().getKey(), installationId);
+    const calendar = loadCalendar(calendarFile(command.db), cipher, installationId);
+    output.out(formatCalendar(calendarName, await calendar.list(calendarName)).join('\n'));
     return 0;
   } catch (error) {
+    if (error instanceof ConfigReadError) {
+      output.err(error.message);
+      return 2;
+    }
     if (error instanceof KeyUnavailableError || error instanceof DecryptionError) {
       output.err(error.message);
     } else {
