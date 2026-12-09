@@ -1,6 +1,6 @@
 # ADR-0006 · Decisiones de PR-3
 
-**Estado:** propuesta (la acepta la revisión de PR-3)
+**Estado:** aceptado
 
 ## Contexto
 
@@ -18,10 +18,19 @@ una decisión de diseño que no estaba escrita.
    marca la acción `en_vuelo` evalúa `puedeEjecutar()` y consume la aprobación; la llamada al calendario
    va fuera de ella y su resultado se registra en otra. Una caída entre las dos deja la acción
    `en_vuelo`, y la reconciliación la resuelve mirando el calendario, nunca repitiendo a ciegas.
-3. **Reintentos con la aprobación ya consumida.** Un reintento (hasta 3, con espera de 1, 2 y 4 s) no
-   necesita otra aprobación, pero solo ocurre mientras la misma aprobación siga vigente **y** en la
-   misma época, y siempre empieza consultando el calendario por el ID. Si no se cumple, la acción pasa
-   por la reconciliación y, si el evento no existe, a `requiere_aprobacion`.
+3. **Reintentos con la aprobación ya consumida.** Cada aprobación da **tres intentos en total**, el
+   primero incluido (no «tres reintentos»): `attempts` cuenta cada reclamo y vuelve a 0 con una
+   aprobación nueva. Entre un intento y el siguiente hay una espera exponencial (1 s tras el primero,
+   2 s tras el segundo). Tras el tercero, la acción queda `incierta` sin más intentos y la
+   reconciliación decide qué pasó. Un reintento no necesita otra aprobación, pero solo ocurre mientras
+   la misma aprobación siga vigente **y** en la misma época, y siempre empieza consultando el
+   calendario por el ID. Si no se cumple, la acción pasa por la reconciliación y, si el evento no
+   existe, a `requiere_aprobacion`.
+   **La autorización se vuelve a comprobar justo antes de escribir.** La consulta al calendario es
+   asíncrona y puede tardar, así que después de ella (y de cualquier otra espera) la cola lee de nuevo
+   el reloj y la época, inmediatamente antes de `insert`. Si la época cambió, o la aprobación perdió
+   vigencia, la acción pasa a `requiere_aprobacion` (`cambio_de_epoca` o `vencida`) y no se llama al
+   calendario: hace falta otra confirmación sobre la misma propuesta, la misma acción y el mismo ID.
 4. **ID de evento:** `jv` + base32hex de los 160 primeros bits de `HMAC(clave de instalación, id de
 propuesta)` (34 caracteres, alfabeto `0-9a-v` en minúsculas). Una propuesta tiene **una sola
    acción** y un solo ID durante toda su vida: la reaprobación reutiliza la acción.
@@ -59,7 +68,8 @@ propuesta)` (34 caracteres, alfabeto `0-9a-v` en minúsculas). Una propuesta tie
 - El núcleo conoce el calendario solo por `CalendarPort`; Google (PR-5) tendrá que pasar la misma
   batería de contrato (`core/test/calendar-contract.ts`).
 - «Una confirmación vieja no produce escrituras al reconectar» es una propiedad estructural: la
-  reconciliación no escribe y la cola exige época y vigencia.
+  reconciliación no escribe y la cola exige época y vigencia al reclamar y otra vez justo antes de
+  escribir.
 - Una aprobación consumida y una acción `incierta` conviven: la acción es la que sabe si hay que
   insistir, y la aprobación solo prueba que alguien autorizó ese contenido.
 - Eliminar o editar eventos (PR-10) necesitará el `etag` aprobado; el puerto ya lo devuelve.
