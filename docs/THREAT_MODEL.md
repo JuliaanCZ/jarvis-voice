@@ -90,6 +90,11 @@ Implementado, sin Alexa, red ni cuentas. Cada control tiene su prueba automátic
   En una cuenta de dominio con perfiles móviles podría sincronizarse.
 - El Administrador de credenciales no aísla programas: cualquier proceso del mismo usuario de Windows
   puede leerla. Proteger el equipo y la cuenta sigue siendo responsabilidad de la persona (T7).
+- Dos `keys init` simultáneos: el almacén no permite «escribir solo si no existe», así que la creación
+  va bajo un bloqueo entre procesos (archivo con `wx` en `%TEMP%`, que es de cada usuario). Solo se
+  retira un bloqueo si su proceso ya no existe, y si la limpieza tras un fallo no ve su propia clave
+  no borra nada. Quedaría sin cubrir un programa del mismo usuario que escriba la credencial sin
+  usar `jarvis`.
 - Perder la clave deja los datos ilegibles. Es el borrado criptográfico de §8.5, y todavía no hay
   `jarvis keys rotate`.
 - La hora del sistema se da por buena: quien pueda cambiarla puede alargar las vigencias.

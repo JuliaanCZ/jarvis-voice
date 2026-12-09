@@ -6,8 +6,10 @@
  */
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { fileLock, type WithLock } from './init-lock.js';
 import { KeyUnavailableError, MASTER_KEY_BYTES, type KeyProvider } from './key-provider.js';
 
 export const CREDENTIAL_SERVICE = 'jarvis';
@@ -26,6 +28,8 @@ export interface WindowsKeyEnvironment {
   openEntry(service: string, account: string): Promise<CredentialEntry>;
   /** Salida de `cmdkey /list`. */
   listCredentials(): string;
+  /** Exclusión entre procesos: dos `keys init` a la vez no pueden crear la clave los dos. */
+  withInitLock: WithLock;
 }
 
 const systemEnvironment: WindowsKeyEnvironment = {
@@ -39,6 +43,8 @@ const systemEnvironment: WindowsKeyEnvironment = {
     const cmdkey = join(process.env['SystemRoot'] ?? 'C:\\Windows', 'System32', 'cmdkey.exe');
     return execFileSync(cmdkey, ['/list'], { encoding: 'latin1', windowsHide: true });
   },
+  // %TEMP% es de cada usuario de Windows: el bloqueo no cruza cuentas.
+  withInitLock: (work) => fileLock(join(tmpdir(), 'jarvis-clave-maestra.lock'))(work),
 };
 
 export class WindowsKeyProvider implements KeyProvider {
@@ -55,6 +61,12 @@ export class WindowsKeyProvider implements KeyProvider {
 
   async init(): Promise<'creada' | 'existente'> {
     const entry = await this.#entry();
+    // Leer y escribir no es atómico: sin el bloqueo, dos ejecuciones a la vez leerían «no hay clave»
+    // las dos y la segunda sobrescribiría a la primera.
+    return this.environment.withInitLock(async () => this.#create(entry));
+  }
+
+  #create(entry: CredentialEntry): 'creada' | 'existente' {
     // Si la lectura falla se lanza el error: escribir encima borraría los datos cifrados.
     if (this.#read(entry)) {
       this.#checkBacking();
@@ -63,15 +75,34 @@ export class WindowsKeyProvider implements KeyProvider {
     const key = randomBytes(MASTER_KEY_BYTES);
     this.#attempt('no se pudo guardar', () => entry.setSecret(key));
     try {
-      if (!this.#read(entry)?.equals(key)) {
+      const stored = this.#read(entry);
+      if (!stored?.equals(key)) {
+        if (stored) {
+          // Alguien escribió otra clave sin pasar por el bloqueo: es suya, no se toca.
+          this.#checkBacking();
+          return 'existente';
+        }
         throw new KeyUnavailableError('lo guardado no coincide');
       }
       this.#checkBacking();
     } catch (error) {
-      this.#attempt('no se pudo retirar la credencial fallida', () => entry.deleteCredential());
+      this.#removeIfOurs(entry, key);
       throw error;
     }
     return 'creada';
+  }
+
+  /** Retira la credencial fallida, pero solo si es la que acabamos de escribir. */
+  #removeIfOurs(entry: CredentialEntry, key: Buffer): void {
+    let current: Buffer | null;
+    try {
+      current = this.#read(entry);
+    } catch {
+      return; // Sin poder leerla no se sabe de quién es: no se borra.
+    }
+    if (current?.equals(key)) {
+      this.#attempt('no se pudo retirar la credencial fallida', () => entry.deleteCredential());
+    }
   }
 
   async #entry(): Promise<CredentialEntry> {

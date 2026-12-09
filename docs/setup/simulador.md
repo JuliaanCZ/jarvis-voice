@@ -98,7 +98,9 @@ pnpm jarvis simulate --db data\simulador.db
 ```
 
 Escribe algo, sal con `/salir`, vuelve a ejecutar el mismo comando y di `continúa`: el borrador se
-recupera. `keys init` no sobrescribe una clave existente. Para olvidarla, borra la credencial
+recupera. `keys init` no sobrescribe una clave existente, ni siquiera si lo ejecutas dos veces a la vez: la
+creación se hace bajo un bloqueo (un archivo `jarvis-clave-maestra.lock` en tu carpeta temporal) y la
+segunda ejecución espera y respeta la clave de la primera. Para olvidarla, borra la credencial
 `clave-maestra.jarvis` en el Administrador de credenciales de Windows; los datos cifrados quedan
 ilegibles. La carpeta `data/` no se versiona.
 

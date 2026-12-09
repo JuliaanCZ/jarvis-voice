@@ -23,6 +23,7 @@ function fakeWindows(options: { listed?: boolean } = {}) {
   const environment: WindowsKeyEnvironment = {
     platform: 'win32',
     openEntry: vi.fn(async () => entry),
+    withInitLock: (work) => work(),
     listCredentials: () =>
       stored && options.listed !== false
         ? '    Destino: LegacyGeneric:target=clave-maestra.jarvis\r\n'
@@ -100,5 +101,49 @@ describe('WindowsKeyProvider', () => {
     await expect(provider.getKey()).rejects.toThrow('solo funciona en Windows');
     await expect(provider.init()).rejects.toThrow(KeyUnavailableError);
     expect(environment.openEntry).not.toHaveBeenCalled();
+  });
+});
+
+describe('WindowsKeyProvider: escritura ajena durante init', () => {
+  const LISTED = '  Destino: LegacyGeneric:target=clave-maestra.jarvis\r\n';
+
+  it('si otra ejecución escribe su clave, se respeta y no se borra', async () => {
+    const { entry, environment, provider } = fakeWindows();
+    environment.listCredentials = () => LISTED;
+    const theirs = Buffer.alloc(32, 7);
+    // Tras nuestra escritura, alguien (sin pasar por el bloqueo) deja otra clave.
+    vi.mocked(entry.setSecret).mockImplementationOnce(() => {
+      vi.mocked(entry.getSecret).mockReturnValue([...theirs]);
+    });
+    expect(await provider.init()).toBe('existente');
+    expect(entry.deleteCredential).not.toHaveBeenCalled();
+  });
+
+  it('si falla la comprobación, retira solo la credencial que escribió él', async () => {
+    const { entry, environment, provider } = fakeWindows();
+    environment.listCredentials = () => '* NINGUNO *';
+    await expect(provider.init()).rejects.toThrow('no figura');
+    expect(entry.deleteCredential).toHaveBeenCalledTimes(1);
+  });
+
+  it('si falla la comprobación y lo guardado es de otro, no lo borra', async () => {
+    const { entry, environment, provider } = fakeWindows();
+    environment.listCredentials = () => '* NINGUNO *';
+    vi.mocked(entry.getSecret)
+      .mockReturnValueOnce(null)
+      .mockReturnValue([...Buffer.alloc(32, 9)]);
+    await expect(provider.init()).rejects.toThrow('no figura');
+    expect(entry.deleteCredential).not.toHaveBeenCalled();
+  });
+
+  it('si no puede releer lo guardado, no borra a ciegas', async () => {
+    const { entry, provider } = fakeWindows();
+    vi.mocked(entry.getSecret)
+      .mockReturnValueOnce(null)
+      .mockImplementation(() => {
+        throw new Error('detalle del sistema');
+      });
+    await expect(provider.init()).rejects.toThrow('no se pudo leer');
+    expect(entry.deleteCredential).not.toHaveBeenCalled();
   });
 });
