@@ -14,13 +14,32 @@ describe('esquema de la instalación', () => {
     expect(check(baseConfig()).errors).toEqual([]);
   });
 
-  it.each(['America/Guayaquil', 'America/New_York'])('acepta la zona %s', (zone) => {
+  it.each([
+    'America/Guayaquil',
+    'America/New_York',
+    'UTC',
+    'Asia/Kolkata',
+    'Europe/Kyiv',
+    'America/Argentina/Buenos_Aires',
+  ])('acepta la zona %s', (zone) => {
     const config = baseConfig();
     config.installation.timezone = zone;
     expect(check(config).ok).toBe(true);
   });
 
-  it.each(['GMT-5', 'America/Guayakil'])('rechaza la zona %s', (zone) => {
+  it.each([
+    'America/Guayakil',
+    'EST',
+    // Desfases fijos, en cualquiera de sus formas.
+    'GMT-5',
+    'UTC+5',
+    '+05:00',
+    '-05:00',
+    '+05',
+    '-0500',
+    'Etc/GMT+5',
+    'Etc/GMT-14',
+  ])('rechaza la zona %s', (zone) => {
     const config = baseConfig();
     config.installation.timezone = zone;
     expect(errorMessages(check(config))).toContain(`zona horaria inválida: ${zone}`);
