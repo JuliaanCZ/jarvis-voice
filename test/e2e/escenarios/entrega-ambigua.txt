@@ -1,0 +1,54 @@
+# Una entrega con fecha y hora ambiguas (lunes 14 de diciembre de 2026, 10:00, Guayaquil; datos inventados)
+/inicio
+agrega una entrega
+informe mensual
+el próximo martes a las 8
+el 22
+de la noche
+
+# «Sí, guárdalo» vale para lo que Jarvis acaba de leer; repetirlo no crea otro evento
+sí, guárdalo
+/calendario
+sí, guárdalo
+/repetir
+/calendario
+
+# Lo mismo dictado de nuevo se detecta antes de leerlo
+agrega una entrega
+Informe Mensual
+el 22 de diciembre a las 20:00
+/calendario
+
+# Se crea el evento y la respuesta se pierde: la acción queda incierta y no se duplica
+/calendario-falla after_insert
+agrega una prueba
+química
+el viernes a las 3 de la tarde
+una hora
+sí, guárdalo
+/estado
+/avanzar 5s
+/calendario
+
+# Un reinicio antes de guardar: nada viejo se ejecuta y se pide confirmar otra vez
+/pausar
+agrega un bloque de estudio
+repasar el informe
+mañana a las 4 de la tarde
+una hora
+el informe mensual
+sí, guárdalo
+/reiniciar
+/reanudar
+/estado
+/calendario
+/inicio
+sí, guárdalo
+/calendario
+
+# Un evento que la persona borra de su calendario sale del listado y Jarvis no lo recrea
+/calendario-borra 3
+/reiniciar
+/inicio
+/estado
+/calendario

@@ -4,9 +4,13 @@
  */
 import { randomUUID } from 'node:crypto';
 
+import type { FakeCalendar, Fault } from '@jarvis/calendar-fake';
 import {
   createTurno,
+  formatCalendar,
+  Outbox,
   Runtime,
+  type Action,
   type CoreDependencies,
   type Efecto,
   type Entrada,
@@ -18,6 +22,14 @@ import {
 /** Lunes 14 de diciembre de 2026, 10:00 en Guayaquil: la hora de los guiones. */
 export const SCRIPT_START = Date.parse('2026-12-14T15:00:00Z');
 export const SIMULATOR_TIME_ZONE = 'America/Guayaquil';
+/** El calendario simulado de la demostración (el de `config/jarvis.demo.yaml`). */
+export const SIMULATOR_CALENDAR = 'Jarvis Pruebas';
+const DELIVERY_REMINDERS = [1440, 120] as const;
+const FAULTS: Record<string, Fault> = {
+  after_insert: 'after_insert',
+  timeout: 'timeout',
+  red: 'network_down',
+};
 
 const FICTIONAL: ProviderRef = { id: 'ficticio', profile: 'demo' };
 const PROVIDER_NAME = 'Proveedor ficticio';
@@ -28,10 +40,14 @@ const UNIT_MS: Record<string, number> = { s: 1_000, m: 60_000, h: 3_600_000 };
 export const SIMULATOR_HELP = `Escribe como si hablaras. Controles del simulador:
   /inicio           abrir Jarvis (sesión nueva)
   /silencio         no decir nada
-  /estado           ver borradores, trabajos y envíos (sin contenido)
+  /estado           ver borradores, trabajos, acciones y envíos (sin contenido)
+  /calendario       listar los eventos del calendario simulado
+  /calendario-falla after_insert|timeout|red   el siguiente guardado falla así
+  /calendario-sano  quitar los fallos del calendario simulado
+  /calendario-borra <n>   la persona borra el evento n desde su calendario
   /proveedor ficticio|ninguno
-  /pausar           dejar los trabajos en cola
-  /reanudar         volver a ejecutar la cola
+  /pausar           dejar en cola los trabajos y los guardados en el calendario
+  /reanudar         volver a ejecutar las colas
   /fallar           hacer fallar el siguiente envío
   /reiniciar        reiniciar el proceso (época nueva)
   /suspender        suspender el equipo 31 s (época nueva)
@@ -43,6 +59,8 @@ export const SIMULATOR_HELP = `Escribe como si hablaras. Controles del simulador
 
 export interface SimulatorSettings {
   store: Store;
+  /** El calendario simulado y cómo guardarlo (con `--db` lo comparten los procesos). */
+  calendar: { fake: FakeCalendar; save(): void };
   fingerprint: CoreDependencies['fingerprint'];
   /** Hora base; los controles de tiempo le suman un desfase. */
   baseTime(): number;
@@ -84,21 +102,59 @@ export async function createSimulator(settings: SimulatorSettings) {
   };
 
   let runtime: Runtime;
+  let outbox: Outbox;
   let turno: ReturnType<typeof createTurno>;
   async function boot() {
     runtime = new Runtime(deps);
     await runtime.arrancar();
+    outbox = new Outbox(deps, runtime, settings.calendar.fake, {
+      deliveryReminders: DELIVERY_REMINDERS,
+    });
     turno = createTurno(deps, runtime, {
       provider: () => provider,
       providerName: () => PROVIDER_NAME,
       timeZone: SIMULATOR_TIME_ZONE,
+      calendar: { name: SIMULATOR_CALENDAR, destino: 'fake' },
+      // Antes de leer una propuesta se consulta si el calendario ya la tiene (§5.4).
+      duplicates: {
+        exists: async (key) =>
+          (await settings.calendar.fake.findByDedupe(SIMULATOR_CALENDAR, key)).length > 0,
+      },
     });
     session = randomUUID();
   }
   await boot();
 
+  /** Lo que la persona ve en su calendario: no depende de los fallos que se inyectan a Jarvis. */
+  const shown = () =>
+    settings.calendar.fake
+      .all()
+      .filter((event) => event.calendarId === SIMULATOR_CALENDAR && event.status === 'confirmed')
+      .sort((a, b) => a.start.localeCompare(b.start) || a.id.localeCompare(b.id));
+
+  const actionStates = async () =>
+    new Map((await store.transaction((tx) => tx.listActions())).map((a) => [a.id, a]));
+
+  /** Cuenta qué cambió en la cola de acciones, sin mostrar contenido. */
+  async function runOutbox() {
+    const before = await actionStates();
+    await outbox.procesar();
+    const after = await actionStates();
+    [...after.values()].forEach((action: Action, index) => {
+      const previous = before.get(action.id)?.status;
+      if (previous === action.status) return;
+      const reason = action.errorCode ? ` (${action.errorCode})` : '';
+      note(
+        `acción ${index + 1} del calendario: ${previous ?? 'nueva'} → ${action.status}${reason}`,
+      );
+    });
+    settings.calendar.save();
+  }
+
   async function dispatch() {
-    if (!paused) await runtime.despachar(executor);
+    if (paused) return;
+    await runtime.despachar(executor);
+    await runOutbox();
   }
 
   const describeEffect = (effect: Efecto) => {
@@ -157,6 +213,13 @@ export async function createSimulator(settings: SimulatorSettings) {
       const reason = job.errorCode ? ` (${job.errorCode})` : '';
       note(`trabajo ${i + 1}: ${job.status}${reason}, intento ${job.attempt}`);
     });
+    const actions = await store.transaction((tx) => tx.listActions());
+    actions.forEach((action, i) => {
+      const reason = action.errorCode ? ` (${action.errorCode})` : '';
+      note(
+        `acción ${i + 1} del calendario: ${action.status}${reason}, intentos ${action.attempts}`,
+      );
+    });
     note(`envíos al ejecutor de prueba: ${requests}`);
   }
 
@@ -177,6 +240,32 @@ export async function createSimulator(settings: SimulatorSettings) {
       case 'estado':
         await showState();
         break;
+      case 'calendario':
+        for (const line of formatCalendar(SIMULATOR_CALENDAR, shown())) note(line);
+        break;
+      case 'calendario-falla': {
+        const fault = FAULTS[argument];
+        if (!fault) return 'desconocido';
+        settings.calendar.fake.inject(fault);
+        note(
+          fault === 'network_down'
+            ? 'el calendario simulado no tiene red hasta /calendario-sano'
+            : `el siguiente guardado en el calendario simulado fallará (${argument})`,
+        );
+        break;
+      }
+      case 'calendario-sano':
+        settings.calendar.fake.clearFaults();
+        note('el calendario simulado responde con normalidad');
+        break;
+      case 'calendario-borra': {
+        const event = shown()[Number(argument) - 1];
+        if (!/^\d+$/.test(argument) || !event) return 'desconocido';
+        settings.calendar.fake.cancel(SIMULATOR_CALENDAR, event.id);
+        settings.calendar.save();
+        note(`la persona borró el evento ${argument} desde su calendario`);
+        break;
+      }
       case 'proveedor':
         if (argument !== 'ficticio' && argument !== 'ninguno') return 'desconocido';
         provider = argument === 'ficticio' ? FICTIONAL : null;

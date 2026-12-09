@@ -1,0 +1,132 @@
+Simulador de Jarvis: datos ficticios, sin red y sin cuentas.
+Proveedor: Proveedor ficticio, cuenta «demo».
+
+# Una entrega con fecha y hora ambiguas (lunes 14 de diciembre de 2026, 10:00, Guayaquil; datos inventados)
+> /inicio
+Jarvis: Hola. ¿Qué necesitas?
+> agrega una entrega
+Jarvis: ¿Cuál es el título?
+> informe mensual
+Jarvis: ¿Para cuándo vence?
+> el próximo martes a las 8
+Jarvis: ¿Te refieres al martes 15 o al martes 22 de diciembre?
+> el 22
+Jarvis: ¿A las 8 de la mañana o de la noche?
+> de la noche
+Jarvis: Entrega «informe mensual»: vence el martes 22 de diciembre de 2026 a las 20:00, hora de Guayaquil, en el calendario simulado «Jarvis Pruebas». Para guardarla di «sí, guárdalo».
+
+# «Sí, guárdalo» vale para lo que Jarvis acaba de leer; repetirlo no crea otro evento
+> sí, guárdalo
+Jarvis: Guardada.
+  · efecto: guardado aprobado
+  · acción 1 del calendario: pendiente → hecha
+> /calendario
+  · Calendario simulado «Jarvis Pruebas»: 1 evento.
+  · 1. [Entrega] informe mensual · vence el martes 22 de diciembre de 2026 a las 20:00, hora de Guayaquil
+> sí, guárdalo
+Jarvis: Eso ya quedó guardado; no hice nada más.
+> /repetir
+Jarvis: Esa solicitud ya la había recibido; no hice nada más.
+> /calendario
+  · Calendario simulado «Jarvis Pruebas»: 1 evento.
+  · 1. [Entrega] informe mensual · vence el martes 22 de diciembre de 2026 a las 20:00, hora de Guayaquil
+
+# Lo mismo dictado de nuevo se detecta antes de leerlo
+> agrega una entrega
+Jarvis: ¿Cuál es el título?
+> Informe Mensual
+Jarvis: ¿Para cuándo vence?
+> el 22 de diciembre a las 20:00
+Jarvis: Ya tienes esa entrega guardada.
+> /calendario
+  · Calendario simulado «Jarvis Pruebas»: 1 evento.
+  · 1. [Entrega] informe mensual · vence el martes 22 de diciembre de 2026 a las 20:00, hora de Guayaquil
+
+# Se crea el evento y la respuesta se pierde: la acción queda incierta y no se duplica
+> /calendario-falla after_insert
+  · el siguiente guardado en el calendario simulado fallará (after_insert)
+> agrega una prueba
+Jarvis: ¿Cuál es el título?
+> química
+Jarvis: ¿Cuándo es la prueba?
+> el viernes a las 3 de la tarde
+Jarvis: ¿Cuánto dura?
+> una hora
+Jarvis: Prueba «química»: el viernes 18 de diciembre de 2026 a las 15:00, dura 1 hora, hora de Guayaquil, en el calendario simulado «Jarvis Pruebas». Para guardarla di «sí, guárdalo».
+> sí, guárdalo
+Jarvis: Guardada.
+  · efecto: guardado aprobado
+  · acción 2 del calendario: pendiente → incierta (tiempo_agotado)
+> /estado
+  · sin borradores
+  · acción 1 del calendario: hecha, intentos 1
+  · acción 2 del calendario: incierta (tiempo_agotado), intentos 1
+  · envíos al ejecutor de prueba: 0
+> /avanzar 5s
+  · pasó el tiempo: 5s
+  · acción 2 del calendario: incierta → hecha
+> /calendario
+  · Calendario simulado «Jarvis Pruebas»: 2 eventos.
+  · 1. [Prueba] química · viernes 18 de diciembre de 2026 a las 15:00, hora de Guayaquil
+  · 2. [Entrega] informe mensual · vence el martes 22 de diciembre de 2026 a las 20:00, hora de Guayaquil
+
+# Un reinicio antes de guardar: nada viejo se ejecuta y se pide confirmar otra vez
+> /pausar
+  · ejecutor en pausa: los trabajos quedan en cola
+> agrega un bloque de estudio
+Jarvis: ¿Cuál es el título?
+> repasar el informe
+Jarvis: ¿Cuándo es el bloque de estudio?
+> mañana a las 4 de la tarde
+Jarvis: ¿Cuánto dura?
+> una hora
+Jarvis: ¿Lo relaciono con alguna de tus entregas? Tienes: «informe mensual». Di el título o «ninguna».
+> el informe mensual
+Jarvis: Bloque de estudio «repasar el informe»: el martes 15 de diciembre de 2026 a las 16:00, dura 1 hora, para la entrega «informe mensual», hora de Guayaquil, en el calendario simulado «Jarvis Pruebas». Para guardarlo di «sí, guárdalo».
+> sí, guárdalo
+Jarvis: Guardada.
+  · efecto: guardado aprobado
+> /reiniciar
+  · proceso reiniciado: empieza una época nueva
+> /reanudar
+  · ejecutor reanudado
+  · acción 3 del calendario: pendiente → requiere_aprobacion (no_ocurrio)
+> /estado
+  · sin borradores
+  · acción 1 del calendario: hecha, intentos 1
+  · acción 2 del calendario: hecha, intentos 2
+  · acción 3 del calendario: requiere_aprobacion (no_ocurrio), intentos 0
+  · envíos al ejecutor de prueba: 0
+> /calendario
+  · Calendario simulado «Jarvis Pruebas»: 2 eventos.
+  · 1. [Prueba] química · viernes 18 de diciembre de 2026 a las 15:00, hora de Guayaquil
+  · 2. [Entrega] informe mensual · vence el martes 22 de diciembre de 2026 a las 20:00, hora de Guayaquil
+> /inicio
+Jarvis: Hola. Lo que aprobaste antes no llegó al calendario. Bloque de estudio «repasar el informe»: el martes 15 de diciembre de 2026 a las 16:00, dura 1 hora, para la entrega «informe mensual», hora de Guayaquil, en el calendario simulado «Jarvis Pruebas». Para guardarlo di «sí, guárdalo».
+> sí, guárdalo
+Jarvis: Guardada.
+  · efecto: guardado aprobado (la misma propuesta, aprobada de nuevo)
+  · acción 3 del calendario: pendiente → hecha
+> /calendario
+  · Calendario simulado «Jarvis Pruebas»: 3 eventos.
+  · 1. [Estudio] repasar el informe · martes 15 de diciembre de 2026 a las 16:00, hora de Guayaquil
+  · 2. [Prueba] química · viernes 18 de diciembre de 2026 a las 15:00, hora de Guayaquil
+  · 3. [Entrega] informe mensual · vence el martes 22 de diciembre de 2026 a las 20:00, hora de Guayaquil
+
+# Un evento que la persona borra de su calendario sale del listado y Jarvis no lo recrea
+> /calendario-borra 3
+  · la persona borró el evento 3 desde su calendario
+> /reiniciar
+  · proceso reiniciado: empieza una época nueva
+> /inicio
+Jarvis: Hola. ¿Qué necesitas?
+> /estado
+  · sin borradores
+  · acción 1 del calendario: hecha, intentos 1
+  · acción 2 del calendario: hecha, intentos 2
+  · acción 3 del calendario: hecha, intentos 1
+  · envíos al ejecutor de prueba: 0
+> /calendario
+  · Calendario simulado «Jarvis Pruebas»: 2 eventos.
+  · 1. [Estudio] repasar el informe · martes 15 de diciembre de 2026 a las 16:00, hora de Guayaquil
+  · 2. [Prueba] química · viernes 18 de diciembre de 2026 a las 15:00, hora de Guayaquil

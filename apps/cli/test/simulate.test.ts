@@ -8,6 +8,8 @@ import { MemoryKeyProvider, type KeyProvider } from '@jarvis/security';
 import { afterAll, describe, expect, it } from 'vitest';
 
 import { keysInit } from '../src/commands/keys-init.js';
+import { calendarList } from '../src/commands/calendar-list.js';
+import { calendarFile } from '../src/commands/calendar-file.js';
 import { simulateCommand } from '../src/commands/simulate-command.js';
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
@@ -53,6 +55,20 @@ describe('jarvis simulate', () => {
     expect(result.stdout.replaceAll('\r\n', '\n')).toBe(expected.replaceAll('\r\n', '\n'));
   });
 
+  it('la entrega ambigua reproduce la salida esperada y lista un solo evento', () => {
+    const scenario = 'test/e2e/escenarios/entrega-ambigua';
+    const result = jarvis(['simulate', '--script', `${scenario}.txt`]);
+    expect(result.stderr).toBe('');
+    expect(result.code).toBe(0);
+    const expected = readFileSync(join(ROOT, `${scenario}.esperado.txt`), 'utf8');
+    const text = result.stdout.replaceAll('\r\n', '\n');
+    expect(text).toBe(expected.replaceAll('\r\n', '\n'));
+    // Repetir «sí, guárdalo» no creó otro evento y no hubo ninguna llamada a la IA.
+    expect(text).toContain('Calendario simulado «Jarvis Pruebas»: 1 evento.');
+    expect(text).not.toContain('ejecutor de prueba: solicitud');
+    expect(text).toContain('envíos al ejecutor de prueba: 0');
+  });
+
   it('en modo interactivo lee frases hasta «/salir»', () => {
     const result = jarvis(['simulate'], 'comprar pan\nlisto, procesa\n/salir\nno se lee\n');
     expect(result.code).toBe(0);
@@ -91,13 +107,19 @@ describe('jarvis simulate', () => {
     expect(text).not.toContain('después de salir');
   });
 
-  it.each(['/no-existe', '/proveedor claude', '/avanzar mucho', '/tarde', '/repetir'])(
-    'un control incorrecto en un guion (%s) sale con 2',
-    async (line) => {
-      const { output } = capture();
-      expect(await simulateCommand({ script: script('mal.txt', line) }, output)).toBe(2);
-    },
-  );
+  it.each([
+    '/no-existe',
+    '/proveedor claude',
+    '/avanzar mucho',
+    '/tarde',
+    '/repetir',
+    '/calendario-falla otra',
+    '/calendario-borra 1',
+    '/calendario-borra uno',
+  ])('un control incorrecto en un guion (%s) sale con 2', async (line) => {
+    const { output } = capture();
+    expect(await simulateCommand({ script: script('mal.txt', line) }, output)).toBe(2);
+  });
 
   it('sale con 2 si el guion no existe y con argumentos de otro comando', () => {
     expect(jarvis(['simulate', '--script', 'no-existe.txt']).code).toBe(2);
@@ -143,6 +165,131 @@ describe('jarvis simulate', () => {
       code: 1,
       text: 'no se pudo descifrar: clave distinta o dato alterado',
     });
+  });
+
+  it('los controles del calendario simulado fallan, se recuperan y borran eventos', async () => {
+    const { lines, output } = capture();
+    const file = script(
+      'calendario.txt',
+      'agrega una entrega',
+      'informe',
+      'el 22 de diciembre a las 8 de la noche',
+      '/calendario-falla red',
+      'sí, guárdalo',
+      '/calendario',
+      '/calendario-sano',
+      '/avanzar 10s',
+      '/calendario',
+      '/calendario-falla timeout',
+      '/calendario-borra 1',
+      '/calendario',
+    );
+    expect(await simulateCommand({ script: file }, output)).toBe(0);
+    const text = lines.join('\n');
+    expect(text).toContain('no tiene red hasta /calendario-sano');
+    expect(text).toContain('pendiente → incierta (sin_red)');
+    expect(text).toContain('incierta → hecha');
+    expect(text).toContain('la persona borró el evento 1 desde su calendario');
+    expect(text.match(/sin eventos\./g)).toHaveLength(2);
+    expect(text.match(/Calendario simulado «Jarvis Pruebas»: 1 evento\./g)).toHaveLength(1);
+  });
+});
+
+describe('jarvis calendar list', () => {
+  const sharedKey = async () => {
+    const key = new MemoryKeyProvider();
+    await key.init();
+    return key;
+  };
+  const create = async (db: string, key: KeyProvider, ...lines: string[]) => {
+    const { output } = capture();
+    const file = script('crear.txt', ...lines);
+    expect(await simulateCommand({ script: file, db }, output, () => key)).toBe(0);
+  };
+  const list = async (db: string | undefined, key: KeyProvider) => {
+    const { lines, output } = capture();
+    const code = await calendarList({ db }, output, () => key);
+    return { code, text: lines.join('\n') };
+  };
+  const demo = [
+    'agrega una entrega',
+    'informe mensual',
+    'el próximo martes a las 8',
+    'el 22',
+    'de la noche',
+    'sí, guárdalo',
+    'sí, guárdalo',
+  ];
+
+  it('con el mismo --db, otro proceso ve el evento creado y uno solo', async () => {
+    const key = await sharedKey();
+    const db = join(directory, 'compartido.db');
+    await create(db, key, ...demo);
+    const result = await list(db, key);
+    expect(result.code).toBe(0);
+    expect(result.text).toBe(
+      'Calendario simulado «Jarvis Pruebas»: 1 evento.\n' +
+        '1. [Entrega] informe mensual · vence el martes 22 de diciembre de 2026 a las 20:00, hora de Guayaquil',
+    );
+    // Una tercera ejecución también lo ve, y no vuelve a crearlo al repetir.
+    await create(db, key, ...demo.slice(0, 0), '/calendario');
+    expect((await list(db, key)).text).toContain('1 evento.');
+  });
+
+  it('el calendario guardado está cifrado y no revela lo dictado', async () => {
+    const key = await sharedKey();
+    const db = join(directory, 'cifrado.db');
+    await create(db, key, ...demo);
+    const bytes = readFileSync(calendarFile(db)).toString('latin1');
+    expect(bytes).not.toContain('informe');
+    expect(bytes).not.toContain('Entrega');
+    expect(bytes).not.toContain('Jarvis Pruebas');
+  });
+
+  it('sin --db no hay nada que compartir: la memoria de otra ejecución empieza vacía', async () => {
+    const key = await sharedKey();
+    await create(join(directory, 'otro.db'), key, ...demo);
+    const result = await list(undefined, key);
+    expect(result.code).toBe(0);
+    expect(result.text).toContain('Calendario simulado «Jarvis Pruebas»: sin eventos.');
+    expect(result.text).toContain('empieza vacío');
+    // Tampoco una simulación en memoria deja nada para la siguiente.
+    const first = capture();
+    await simulateCommand({ script: script('memoria.txt', ...demo, '/calendario') }, first.output);
+    expect(first.lines.join('\n')).toContain('1 evento.');
+    const second = capture();
+    await simulateCommand({ script: script('memoria2.txt', '/calendario') }, second.output);
+    expect(second.lines.join('\n')).toContain('sin eventos.');
+  });
+
+  it('una base sin calendario lista vacío', async () => {
+    const key = await sharedKey();
+    const result = await list(join(directory, 'nunca-creada.db'), key);
+    expect(result).toEqual({
+      code: 0,
+      text: 'Calendario simulado «Jarvis Pruebas»: sin eventos.',
+    });
+  });
+
+  it('con otra clave, o con el archivo alterado, no lista nada y sale con 1', async () => {
+    const key = await sharedKey();
+    const db = join(directory, 'protegido.db');
+    await create(db, key, ...demo);
+    expect(await list(db, await sharedKey())).toEqual({
+      code: 1,
+      text: 'no se pudo descifrar: clave distinta o dato alterado',
+    });
+    writeFileSync(calendarFile(db), 'basura');
+    expect((await list(db, key)).code).toBe(1);
+  });
+
+  it('sin la clave maestra se rechaza, y las opciones de otro comando son un error de uso', () => {
+    const result = jarvis(['calendar', 'list', '--db', join(directory, 'sin-clave.db')]);
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain('el almacén del sistema está desactivado');
+    expect(jarvis(['calendar', 'list', '--strict']).code).toBe(2);
+    expect(jarvis(['calendar']).code).toBe(2);
+    expect(jarvis(['calendar', 'list']).stdout).toContain('sin eventos.');
   });
 });
 

@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 
+import { FakeCalendar } from '@jarvis/calendar-fake';
 import { EXAMPLE_INSTALLATION_ID } from '@jarvis/config';
 import { StoreConflictError, TICK_MS, type Store } from '@jarvis/core';
 import {
@@ -13,6 +14,7 @@ import {
 import { createMemoryStore } from '@jarvis/store-memory';
 
 import { systemKeyProvider } from '../system-key.js';
+import { calendarFile, loadCalendar, saveCalendar } from './calendar-file.js';
 import type { Output } from './config-validate.js';
 import { createSimulator, runScript, SIMULATOR_HEADER } from './simulate.js';
 
@@ -25,7 +27,7 @@ export interface SimulateCommand {
 async function openStorage(db: string | undefined, persistentKey: () => KeyProvider) {
   const keyProvider = db ? persistentKey() : new MemoryKeyProvider();
   if (!db) await keyProvider.init();
-  const { fingerprint } = deriveKeys(await keyProvider.getKey(), EXAMPLE_INSTALLATION_ID);
+  const { fingerprint, cipher } = deriveKeys(await keyProvider.getKey(), EXAMPLE_INSTALLATION_ID);
   let store: Store;
   if (db) {
     const { openSqliteStore } = await import('@jarvis/store-sqlite');
@@ -37,7 +39,13 @@ async function openStorage(db: string | undefined, persistentKey: () => KeyProvi
   } else {
     store = createMemoryStore(EXAMPLE_INSTALLATION_ID);
   }
-  return { store, fingerprint };
+  // Con --db el calendario simulado se comparte entre procesos; sin él, empieza vacío.
+  const file = db ? calendarFile(db) : undefined;
+  const calendar = file ? loadCalendar(file, cipher, EXAMPLE_INSTALLATION_ID) : new FakeCalendar();
+  const save = file
+    ? () => saveCalendar(file, cipher, EXAMPLE_INSTALLATION_ID, calendar)
+    : () => undefined;
+  return { store, fingerprint, calendar: { fake: calendar, save } };
 }
 
 async function interactive(storage: Awaited<ReturnType<typeof openStorage>>, output: Output) {

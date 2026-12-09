@@ -50,6 +50,9 @@ importers:
 
   apps/cli:
     dependencies:
+      '@jarvis/calendar-fake':
+        specifier: workspace:*
+        version: link:../../packages/calendar-fake
       '@jarvis/config':
         specifier: workspace:*
         version: link:../../packages/config
