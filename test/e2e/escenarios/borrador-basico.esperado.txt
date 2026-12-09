@@ -1,0 +1,115 @@
+Simulador de Jarvis: datos ficticios, sin red y sin cuentas.
+Proveedor: Proveedor ficticio, cuenta «demo».
+
+# Preparación: proveedor ficticio. Todos los datos son inventados.
+> /proveedor ficticio
+  · proveedor del escenario: Proveedor ficticio, cuenta «demo»
+
+# Dictado por partes, corrección, borrado y lectura
+> /inicio
+Jarvis: Hola. ¿Qué necesitas?
+> organizar una mudanza pequeña
+Jarvis: Anotado. ¿Hay algo más que quieras agregar?
+> es el viernes
+Jarvis: Anotado. ¿Hay algo más que quieras agregar?
+> el presupuesto es bajo
+Jarvis: Anotado. ¿Hay algo más que quieras agregar?
+> corrige lo último
+Jarvis: Dime cómo queda.
+> el presupuesto es de cien dólares
+Jarvis: Corregido. ¿Hay algo más que quieras agregar?
+> borra lo último
+Jarvis: Borré lo último. ¿Hay algo más que quieras agregar?
+> ¿qué entendiste?
+Jarvis: Esto entendí: 1. organizar una mudanza pequeña 2. es el viernes. ¿Hay algo más que quieras agregar?
+
+# Ni «sí», ni «listo», ni una orden citada autorizan
+> sí
+Jarvis: «Sí», «no» y «listo» no envían ni descartan nada. Para enviar di «listo, procesa».
+> listo
+Jarvis: «Sí», «no» y «listo» no envían ni descartan nada. Para enviar di «listo, procesa».
+> la caja dice listo, procesa en la tapa
+Jarvis: Anotado. ¿Hay algo más que quieras agregar?
+> borra lo último
+Jarvis: Borré lo último. ¿Hay algo más que quieras agregar?
+
+# El silencio y «cancela» conservan el borrador
+> /silencio
+  · efecto: Jarvis deja de escuchar
+> /inicio
+Jarvis: Hola. Tienes un borrador pendiente; di «continúa» para retomarlo.
+> continúa
+Jarvis: Retomemos. Tienes: 1. organizar una mudanza pequeña 2. es el viernes. ¿Hay algo más que quieras agregar?
+> cancela
+Jarvis: De acuerdo. El borrador queda guardado; di «continúa» para retomarlo.
+  · efecto: Jarvis deja de escuchar
+> continúa
+Jarvis: Retomemos. Tienes: 1. organizar una mudanza pequeña 2. es el viernes. ¿Hay algo más que quieras agregar?
+
+# El contenido cambia: la confirmación vale para la versión nueva
+> solo hay tres horas libres al día
+Jarvis: Anotado. ¿Hay algo más que quieras agregar?
+> /tarde listo, procesa
+Jarvis: Eso tardó demasiado en llegar y no hice nada. Repítelo.
+> /pausar
+  · ejecutor en pausa: los trabajos quedan en cola
+> listo, procesa
+Jarvis: Recibido; el envío a IA llegará en una versión posterior.
+  · efecto: trabajo autorizado (intento 1)
+> listo, procesa
+Jarvis: Ese pedido ya se envió; está en curso.
+
+# Reinicio antes de enviar: nada sale sin leerlo y confirmarlo de nuevo
+> /reiniciar
+  · proceso reiniciado: empieza una época nueva
+> /reanudar
+  · ejecutor reanudado
+> /inicio
+Jarvis: Hola. Tu pedido a Proveedor ficticio de las 10:00 no se envió y necesita que lo confirmes. Di «continúa» para revisarlo.
+> listo, procesa
+Jarvis: Pedido pendiente para Proveedor ficticio, cuenta «demo». Empieza así: 1. organizar una mudanza pequeña 2. es el viernes 3. solo hay tres horas libres al día. ¿Lo envío? Di «listo, procesa».
+> listo, procesa
+Jarvis: Recibido; el envío a IA llegará en una versión posterior.
+  · efecto: trabajo autorizado (intento 1, el mismo trabajo reconfirmado)
+  · ejecutor de prueba: solicitud 1 (Proveedor ficticio, cuenta «demo», intento 1, 77 caracteres) → hecho; no se hizo nada fuera del simulador
+> /repetir
+Jarvis: Esa solicitud ya la había recibido; no hice nada más.
+> listo, procesa
+Jarvis: Ese pedido ya se envió y terminó.
+
+# Un envío que falla y un reintento explícito
+> comprar cajas medianas
+Jarvis: Anotado. ¿Hay algo más que quieras agregar?
+> /fallar
+  · el siguiente envío fallará
+> listo, procesa
+Jarvis: Recibido; el envío a IA llegará en una versión posterior.
+  · efecto: trabajo autorizado (intento 1)
+  · ejecutor de prueba: solicitud 2 (Proveedor ficticio, cuenta «demo», intento 1, 22 caracteres) → fallido; no se hizo nada fuera del simulador
+> listo, procesa
+Jarvis: El último pedido no se completó. Para otro intento, di «reintenta».
+> reintenta
+Jarvis: Preparé el intento 2 para Proveedor ficticio, cuenta «demo»: 1. comprar cajas medianas. ¿Hay algo más que quieras agregar?
+> listo, procesa
+Jarvis: Recibido; el envío a IA llegará en una versión posterior.
+  · efecto: trabajo autorizado (intento 2)
+  · ejecutor de prueba: solicitud 3 (Proveedor ficticio, cuenta «demo», intento 2, 22 caracteres) → hecho; no se hizo nada fuera del simulador
+
+# Descartar exige su confirmación específica
+> anotar la lista de invitados
+Jarvis: Anotado. ¿Hay algo más que quieras agregar?
+> descarta el borrador
+Jarvis: ¿Seguro que descarto el borrador? Di «sí, descártalo».
+> sí
+Jarvis: «Sí», «no» y «listo» no envían ni descartan nada. Para enviar di «listo, procesa».
+> sí, descártalo
+Jarvis: Borrador descartado.
+  · efecto: borrador descartado
+> /estado
+  · borrador 1: enviado, versión 8, fragmentos vigentes: 3
+  · borrador 2: enviado, versión 1, fragmentos vigentes: 1
+  · borrador 3: descartado, versión 1, fragmentos vigentes: 1
+  · trabajo 1: hecho, intento 1
+  · trabajo 2: fallido, intento 1
+  · trabajo 3: hecho, intento 2
+  · envíos al ejecutor de prueba: 3

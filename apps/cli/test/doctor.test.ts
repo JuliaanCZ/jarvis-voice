@@ -100,6 +100,12 @@ describe('doctor', () => {
     expect(line(runDoctor(environment()).lines, 'hooks')).toMatch(/^ok /);
   });
 
+  it('informa la clave maestra solo si se consultó', () => {
+    expect(line(runDoctor(environment()).lines, 'clave')).toBeUndefined();
+    const report = runDoctor(environment({ masterKey: { level: 'ok', detail: 'presente' } }));
+    expect(line(report.lines, 'clave')).toBe('ok clave: presente');
+  });
+
   it('resume la configuración local, válida o no', () => {
     expect(line(runDoctor(environment()).lines, 'configuración')).toMatch(/^aviso /);
 

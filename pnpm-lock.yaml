@@ -53,6 +53,18 @@ importers:
       '@jarvis/config':
         specifier: workspace:*
         version: link:../../packages/config
+      '@jarvis/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@jarvis/security':
+        specifier: workspace:*
+        version: link:../../packages/security
+      '@jarvis/store-memory':
+        specifier: workspace:*
+        version: link:../../packages/store-memory
+      '@jarvis/store-sqlite':
+        specifier: workspace:*
+        version: link:../../packages/store-sqlite
 
   packages/config:
     dependencies:

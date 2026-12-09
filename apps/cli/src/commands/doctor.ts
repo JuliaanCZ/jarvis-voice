@@ -12,9 +12,16 @@ export interface DoctorEnvironment {
   platform: string;
   /** Salida de `<comando> --version`, o undefined si no está disponible. */
   version(command: 'pnpm' | 'git'): string | undefined;
+  /** Estado de la clave maestra, ya consultado. */
+  masterKey?: MasterKeyStatus;
 }
 
 export type Level = 'ok' | 'aviso' | 'error';
+
+export interface MasterKeyStatus {
+  level: 'ok' | 'aviso';
+  detail: string;
+}
 
 export interface Check {
   level: Level;
@@ -112,6 +119,7 @@ export function runDoctor(env: DoctorEnvironment, file?: string) {
     checkHooks(env),
     checkConfig(env, file),
   ];
+  if (env.masterKey) checks.push(check(env.masterKey.level, 'clave', env.masterKey.detail));
   return {
     lines: checks.map((c) => `${c.level} ${c.name}: ${c.detail}`),
     exitCode: checks.some((c) => c.level === 'error') ? 1 : 0,

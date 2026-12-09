@@ -2,12 +2,19 @@ import { execSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
+import { KeyUnavailableError } from '@jarvis/security';
+
 import { configValidate, type Output } from './commands/config-validate.js';
-import { runDoctor, type DoctorEnvironment } from './commands/doctor.js';
+import { runDoctor, type DoctorEnvironment, type MasterKeyStatus } from './commands/doctor.js';
+import { keysInit } from './commands/keys-init.js';
+import { simulateCommand } from './commands/simulate-command.js';
+import { systemKeyProvider } from './system-key.js';
 
 const USAGE = `uso:
   jarvis config validate [--file <ruta>] [--strict] [--json]
-  jarvis doctor [--file <ruta>]`;
+  jarvis doctor [--file <ruta>]
+  jarvis simulate [--script <archivo>] [--db <ruta>]
+  jarvis keys init --backend memory|dpapi`;
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 
@@ -25,7 +32,31 @@ const systemEnvironment: DoctorEnvironment = {
   },
 };
 
-function main(argv: string[], output: Output): number {
+/** Solo lee: nunca crea la clave. */
+async function masterKeyStatus(): Promise<MasterKeyStatus> {
+  if (process.platform !== 'win32') return { level: 'ok', detail: 'solo aplica en Windows' };
+  try {
+    await systemKeyProvider().getKey();
+    return { level: 'ok', detail: 'presente en el Administrador de credenciales de Windows' };
+  } catch (error) {
+    if (!(error instanceof KeyUnavailableError)) throw error;
+    return { level: 'aviso', detail: error.message };
+  }
+}
+
+/** Opciones que admite cada comando; cualquier otra es un error de uso. */
+const COMMANDS: Record<string, readonly string[]> = {
+  'config validate': ['file', 'strict', 'json'],
+  doctor: ['file'],
+  simulate: ['script', 'db'],
+  'keys init': ['backend'],
+};
+
+async function main(argv: string[], output: Output): Promise<number> {
+  const usage = () => {
+    output.err(`argumentos incorrectos\n${USAGE}`);
+    return 2;
+  };
   let parsed;
   try {
     parsed = parseArgs({
@@ -33,33 +64,47 @@ function main(argv: string[], output: Output): number {
       allowPositionals: true,
       options: {
         file: { type: 'string' },
-        strict: { type: 'boolean', default: false },
-        json: { type: 'boolean', default: false },
+        strict: { type: 'boolean' },
+        json: { type: 'boolean' },
+        script: { type: 'string' },
+        db: { type: 'string' },
+        backend: { type: 'string' },
       },
     });
   } catch {
-    output.err(`argumentos incorrectos\n${USAGE}`);
-    return 2;
+    return usage();
   }
 
   const { values, positionals } = parsed;
   const command = positionals.join(' ');
-  if (command === 'config validate') {
-    return configValidate(
-      { file: values.file ?? 'jarvis.config.yaml', strict: values.strict, json: values.json },
-      output,
-    );
+  const allowed = Object.hasOwn(COMMANDS, command) ? COMMANDS[command] : undefined;
+  if (!allowed || Object.keys(values).some((option) => !allowed.includes(option))) return usage();
+
+  switch (command) {
+    case 'config validate':
+      return configValidate(
+        {
+          file: values.file ?? 'jarvis.config.yaml',
+          strict: values.strict ?? false,
+          json: values.json ?? false,
+        },
+        output,
+      );
+    case 'doctor': {
+      const environment = { ...systemEnvironment, masterKey: await masterKeyStatus() };
+      const report = runDoctor(environment, values.file);
+      output.out(report.lines.join('\n'));
+      return report.exitCode;
+    }
+    case 'simulate':
+      return simulateCommand({ script: values.script, db: values.db }, output);
+    default:
+      if (values.backend !== 'memory' && values.backend !== 'dpapi') return usage();
+      return keysInit(values.backend, output);
   }
-  if (command === 'doctor' && !values.strict && !values.json) {
-    const report = runDoctor(systemEnvironment, values.file);
-    output.out(report.lines.join('\n'));
-    return report.exitCode;
-  }
-  output.err(`argumentos incorrectos\n${USAGE}`);
-  return 2;
 }
 
-process.exitCode = main(process.argv.slice(2), {
+process.exitCode = await main(process.argv.slice(2), {
   out: (text) => console.log(text),
   err: (text) => console.error(text),
 });
