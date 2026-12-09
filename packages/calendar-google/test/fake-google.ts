@@ -133,6 +133,8 @@ export class FakeGoogle implements Transport {
   accessLifetimeSec = 3600;
   /** Si no es `null`, las respuestas de token anuncian este vencimiento (modo Testing). */
   refreshLifetimeSec: number | null = null;
+  /** El canje del código no devuelve un token de actualización. */
+  omitRefreshToken = false;
   /** La primera página de una lista viene vacía, pero con `nextPageToken`. */
   emptyFirstPage = false;
   /** El ámbito que devuelve Google al canjear un código (para probar ámbitos de más). */
@@ -450,7 +452,7 @@ export class FakeGoogle implements Transport {
       expires_in: this.accessLifetimeSec,
       scope,
       token_type: 'Bearer',
-      ...(includeRefresh ? { refresh_token: refresh } : {}),
+      ...(includeRefresh && !this.omitRefreshToken ? { refresh_token: refresh } : {}),
       ...(includeRefresh && this.refreshLifetimeSec !== null
         ? { refresh_token_expires_in: this.refreshLifetimeSec }
         : {}),

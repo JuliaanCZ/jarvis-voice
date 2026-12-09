@@ -44,10 +44,14 @@ export interface Pkce {
   challenge: string;
 }
 
+/** `BASE64URL(SHA256(verificador))`, el desafío `S256` de la RFC 7636. */
+export const challengeFor = (verifier: string): string =>
+  base64url(createHash('sha256').update(verifier).digest());
+
 /** Verificador de 86 caracteres (RFC 7636 admite de 43 a 128) y su desafío `S256`. */
 export function createPkce(random: (size: number) => Uint8Array = randomBytes): Pkce {
   const verifier = base64url(random(64));
-  return { verifier, challenge: base64url(createHash('sha256').update(verifier).digest()) };
+  return { verifier, challenge: challengeFor(verifier) };
 }
 
 /** Un valor aleatorio no adivinable para `state`. */
