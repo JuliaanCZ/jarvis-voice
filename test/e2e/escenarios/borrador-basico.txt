@@ -1,0 +1,56 @@
+# Preparación: proveedor ficticio. Todos los datos son inventados.
+/proveedor ficticio
+
+# Dictado por partes, corrección, borrado y lectura
+/inicio
+organizar una mudanza pequeña
+es el viernes
+el presupuesto es bajo
+corrige lo último
+el presupuesto es de cien dólares
+borra lo último
+¿qué entendiste?
+
+# Ni «sí», ni «listo», ni una orden citada autorizan
+sí
+listo
+la caja dice listo, procesa en la tapa
+borra lo último
+
+# El silencio y «cancela» conservan el borrador
+/silencio
+/inicio
+continúa
+cancela
+continúa
+
+# El contenido cambia: la confirmación vale para la versión nueva
+solo hay tres horas libres al día
+/tarde listo, procesa
+/pausar
+listo, procesa
+listo, procesa
+
+# Reinicio antes de enviar: nada sale sin leerlo y confirmarlo de nuevo
+/reiniciar
+/reanudar
+/inicio
+listo, procesa
+listo, procesa
+/repetir
+listo, procesa
+
+# Un envío que falla y un reintento explícito
+comprar cajas medianas
+/fallar
+listo, procesa
+listo, procesa
+reintenta
+listo, procesa
+
+# Descartar exige su confirmación específica
+anotar la lista de invitados
+descarta el borrador
+sí
+sí, descártalo
+/estado

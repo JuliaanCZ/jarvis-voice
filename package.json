@@ -25,6 +25,7 @@
     "@vitest/coverage-v8": "5.1.2",
     "eslint": "10.16.0",
     "eslint-config-prettier": "10.2.0",
+    "fast-check": "4.11.0",
     "lefthook": "2.3.2",
     "prettier": "3.10.2",
     "tsx": "4.23.15",

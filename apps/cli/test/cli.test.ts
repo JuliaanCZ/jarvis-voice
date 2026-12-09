@@ -13,7 +13,12 @@ function jarvis(...args: string[]) {
   const result = spawnSync(
     process.execPath,
     ['--conditions=jarvis-source', '--import', 'tsx', CLI, ...args],
-    { cwd: ROOT, encoding: 'utf8' },
+    {
+      cwd: ROOT,
+      encoding: 'utf8',
+      // Ninguna prueba automática toca el Administrador de credenciales.
+      env: { ...process.env, JARVIS_SIN_ALMACEN_DEL_SISTEMA: '1' },
+    },
   );
   return { code: result.status, stdout: result.stdout, stderr: result.stderr };
 }
@@ -69,7 +74,7 @@ describe('jarvis config validate', () => {
 describe('jarvis doctor', () => {
   it('se ejecuta como proceso e informa cada comprobación', () => {
     const result = jarvis('doctor', '--file', 'config/demo.config.yaml');
-    for (const name of ['node', 'pnpm', 'git', 'gitleaks', 'hooks', 'configuración']) {
+    for (const name of ['node', 'pnpm', 'git', 'gitleaks', 'hooks', 'configuración', 'clave']) {
       expect(result.stdout).toMatch(new RegExp(`^(ok|aviso|error) ${name}: `, 'm'));
     }
   });

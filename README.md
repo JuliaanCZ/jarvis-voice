@@ -6,9 +6,9 @@ persona instala el suyo con sus propias cuentas.
 
 ## Estado
 
-**M0 · Fundaciones.** Por ahora solo existen la validación de la configuración, dos comandos de la CLI
-y la línea base de seguridad. Todavía **no** hay Alexa, almacenamiento, Calendar ni IA, y ninguna vía
-de IA puede habilitarse.
+**M1 · Núcleo sin cuentas (en curso).** Existen la validación de la configuración, el borrador por
+partes, las épocas de ejecución, el almacenamiento cifrado y un simulador de terminal con un ejecutor
+de prueba. Todavía **no** hay Alexa, Calendar ni IA, y ninguna vía de IA puede habilitarse.
 
 ## Requisitos
 
@@ -25,7 +25,10 @@ pnpm tools:fetch
 pnpm verify
 pnpm jarvis config validate --file config/jarvis.config.example.yaml
 pnpm jarvis doctor
+pnpm jarvis simulate
 ```
+
+El simulador se explica en [la guía](docs/setup/simulador.md).
 
 | Comando                                          | Qué hace                              |
 | ------------------------------------------------ | ------------------------------------- |
@@ -34,9 +37,12 @@ pnpm jarvis doctor
 | `pnpm secrets:scan`                              | Gitleaks sobre el historial           |
 | `pnpm jarvis config validate [--strict][--json]` | Valida una configuración (`--file`)   |
 | `pnpm jarvis doctor`                             | Revisa el entorno, en solo lectura    |
+| `pnpm jarvis simulate [--script <archivo>]`      | Probar el diálogo en la terminal      |
+| `pnpm jarvis keys init --backend dpapi`          | Crear la clave maestra en Windows     |
 
 Códigos de salida de `config validate`: 0 válida, 1 inválida, 2 archivo ilegible o argumentos
-incorrectos.
+incorrectos. `simulate` y `keys init` usan 0 bien, 1 clave o almacenamiento no disponible, 2 argumentos
+incorrectos o guion ilegible.
 
 Para tu configuración, copia `config/jarvis.config.example.yaml` como `jarvis.config.yaml`. Ese archivo
 no se versiona y no debe contener secretos.

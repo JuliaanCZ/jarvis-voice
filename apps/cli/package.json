@@ -4,7 +4,11 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "@jarvis/config": "workspace:*"
+    "@jarvis/config": "workspace:*",
+    "@jarvis/core": "workspace:*",
+    "@jarvis/security": "workspace:*",
+    "@jarvis/store-memory": "workspace:*",
+    "@jarvis/store-sqlite": "workspace:*"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json"

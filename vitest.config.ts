@@ -8,12 +8,17 @@ export default defineConfig({
   test: {
     include: ['packages/*/test/**/*.test.ts', 'apps/*/test/**/*.test.ts', 'test/**/*.test.ts'],
     testTimeout: 30_000,
+    hookTimeout: 30_000,
     coverage: {
       provider: 'v8',
       include: ['packages/*/src/**/*.ts', 'apps/*/src/**/*.ts'],
       reporter: ['text', 'text-summary'],
       thresholds: {
         'packages/config/src/**': { lines: 90, branches: 90 },
+        'packages/core/src/**': { lines: 90, branches: 90 },
+        'packages/security/src/**': { lines: 90, branches: 90 },
+        'packages/store-memory/src/**': { lines: 90, branches: 90 },
+        'packages/store-sqlite/src/**': { lines: 90, branches: 90 },
       },
     },
   },

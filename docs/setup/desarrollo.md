@@ -35,13 +35,14 @@ pnpm verify
 
 ## Comandos
 
-| Comando              | Qué hace                                    |
-| -------------------- | ------------------------------------------- |
-| `pnpm verify`        | Formato, lint, tipos, pruebas, build y demo |
-| `pnpm test`          | Solo las pruebas                            |
-| `pnpm test:coverage` | Pruebas con umbrales                        |
-| `pnpm secrets:scan`  | Gitleaks sobre el historial                 |
-| `pnpm jarvis doctor` | Revisión del entorno, sin red               |
+| Comando                | Qué hace                                     |
+| ---------------------- | -------------------------------------------- |
+| `pnpm verify`          | Formato, lint, tipos, pruebas, build y demo  |
+| `pnpm test`            | Solo las pruebas                             |
+| `pnpm test:coverage`   | Pruebas con umbrales                         |
+| `pnpm secrets:scan`    | Gitleaks sobre el historial                  |
+| `pnpm jarvis doctor`   | Revisión del entorno, sin red                |
+| `pnpm jarvis simulate` | Simulador del diálogo ([guía](simulador.md)) |
 
 ### Comprobación final de PR-1
 

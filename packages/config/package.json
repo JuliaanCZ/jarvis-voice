@@ -8,6 +8,11 @@
       "jarvis-source": "./src/index.ts",
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./phrases": {
+      "jarvis-source": "./src/phrases.ts",
+      "types": "./dist/phrases.d.ts",
+      "default": "./dist/phrases.js"
     }
   },
   "scripts": {
