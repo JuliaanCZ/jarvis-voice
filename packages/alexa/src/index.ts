@@ -4,3 +4,6 @@ export * from './respond.js';
 export * from './ssml.js';
 export * from './translate.js';
 export * from './answer.js';
+export * from './endpoint.js';
+export * from './service.js';
+export * from './verify.js';

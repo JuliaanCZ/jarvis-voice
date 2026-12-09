@@ -1,6 +1,7 @@
 /** Puerto de almacenamiento. Cada instancia pertenece a una sola instalación. */
 import type { Capture } from '../calendar/capture.js';
 import type { Approval, Proposal } from '../calendar/proposal.js';
+import type { Identity } from '../identity/identity.js';
 import type { Action } from '../outbox/action.js';
 import type { Draft } from '../draft/draft.js';
 import type { Job } from '../draft/job.js';
@@ -33,7 +34,10 @@ export type AuditEvent =
   | 'accion_hecha'
   | 'accion_requiere_aprobacion'
   | 'accion_cancelada_por_usuario'
-  | 'accion_fallida';
+  | 'accion_fallida'
+  | 'solicitud_rechazada'
+  | 'identidad_desconocida'
+  | 'identidad_revocada';
 
 /** Solo metadatos (§8.7): no hay ningún campo donde quepa texto dictado o una clave. */
 export interface AuditEntry {
@@ -100,6 +104,13 @@ export interface StoreTransaction {
   /** Rechaza un identificador, una propuesta o un identificador de evento repetidos. */
   insertAction(action: Action): void;
   updateAction(action: Action): void;
+
+  getIdentity(userHash: string): Identity | undefined;
+  /** En orden de alta. */
+  listIdentities(): Identity[];
+  /** Rechaza una huella repetida. */
+  insertIdentity(identity: Identity): void;
+  updateIdentity(identity: Identity): void;
 
   insertAuthorization(authorization: Authorization): void;
   updateAuthorization(authorization: Authorization): void;

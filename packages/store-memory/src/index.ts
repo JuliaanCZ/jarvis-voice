@@ -4,6 +4,7 @@ import {
   StoreConflictError,
   type Action,
   type Approval,
+  type Identity,
   type AuditEntry,
   type Authorization,
   type Capture,
@@ -23,6 +24,7 @@ interface State {
   proposals: Map<string, Proposal>;
   approvals: Map<string, Approval>;
   actions: Map<string, Action>;
+  identities: Map<string, Identity>;
   authorizations: Authorization[];
   epochs: Epoch[];
   seen: Map<string, number>;
@@ -37,6 +39,7 @@ const emptyState = (): State => ({
   proposals: new Map(),
   approvals: new Map(),
   actions: new Map(),
+  identities: new Map(),
   authorizations: [],
   epochs: [],
   seen: new Map(),
@@ -183,6 +186,21 @@ function transactionOn(state: State): StoreTransaction {
     updateAction(action) {
       if (!state.actions.has(action.id)) throw new StoreConflictError('acción inexistente');
       state.actions.set(action.id, copy(action));
+    },
+
+    getIdentity: (userHash) =>
+      copy([...state.identities.values()].find((i) => i.userHash === userHash)),
+    listIdentities: () => copy([...state.identities.values()]),
+    insertIdentity(identity) {
+      const all = [...state.identities.values()];
+      if (state.identities.has(identity.id) || all.some((i) => i.userHash === identity.userHash)) {
+        throw new StoreConflictError('identidad repetida');
+      }
+      state.identities.set(identity.id, copy(identity));
+    },
+    updateIdentity(identity) {
+      if (!state.identities.has(identity.id)) throw new StoreConflictError('identidad inexistente');
+      state.identities.set(identity.id, copy(identity));
     },
 
     insertAuthorization(authorization) {

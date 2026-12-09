@@ -13,3 +13,4 @@ export * from './time/index.js';
 export * from './calendar/index.js';
 export * from './runtime/fingerprint.js';
 export * from './outbox/index.js';
+export * from './identity/identity.js';
