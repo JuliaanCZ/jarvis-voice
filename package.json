@@ -13,7 +13,8 @@
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
     "build": "pnpm -r run build",
-    "verify": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test && pnpm build"
+    "verify": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test && pnpm build && pnpm jarvis config validate --file config/jarvis.config.example.yaml && pnpm jarvis config validate --strict --file config/demo.config.yaml",
+    "jarvis": "tsx --conditions=jarvis-source apps/cli/src/index.ts"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
