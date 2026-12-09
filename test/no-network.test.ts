@@ -14,6 +14,9 @@ function sources(directory: string): string[] {
   });
 }
 
+/** El gateway es el único que escucha, y solo en 127.0.0.1 (ver las pruebas del propio archivo). */
+const LISTENER = join('packages', 'gateway', 'src', 'listener.ts');
+
 const code = ['packages', 'apps'].flatMap((folder) =>
   readdirSync(join(ROOT, folder)).flatMap((name) => sources(join(ROOT, folder, name, 'src'))),
 );
@@ -27,7 +30,29 @@ describe('ningún paquete abre conexiones de red', () => {
     expect(code.length).toBeGreaterThan(20);
   });
 
-  it.each(code.map((file) => [file.slice(ROOT.length)] as const))('%s', (file) => {
+  it.each(
+    code.map((file) => [file.slice(ROOT.length)] as const).filter(([file]) => file !== LISTENER),
+  )('%s', (file) => {
     expect(readFileSync(join(ROOT, file), 'utf8')).not.toMatch(NETWORK);
+  });
+});
+
+describe('el gateway es el único que escucha, y solo en el bucle local', () => {
+  const listener = readFileSync(join(ROOT, LISTENER), 'utf8');
+
+  it('solo usa node:http y la dirección fija 127.0.0.1', () => {
+    expect(listener).toMatch(/LISTEN_HOST = '127\.0\.0\.1'/);
+    expect(listener).toContain('host: LISTEN_HOST');
+    expect(listener).not.toMatch(
+      /0\.0\.0\.0|'::'|localhost|\bnet\b|node:(https|http2|tls|dgram|dns|net)/,
+    );
+    expect(listener).not.toMatch(/fetch\(|WebSocket/);
+  });
+
+  it('ningún otro archivo escucha ni crea servidores', () => {
+    const others = code.filter((file) => !file.endsWith(LISTENER));
+    for (const file of others) {
+      expect(readFileSync(file, 'utf8'), file).not.toMatch(/\.listen\(|createServer\(/);
+    }
   });
 });

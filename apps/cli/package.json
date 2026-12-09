@@ -4,12 +4,15 @@
   "private": true,
   "type": "module",
   "dependencies": {
+    "@jarvis/alexa": "workspace:*",
     "@jarvis/calendar-fake": "workspace:*",
     "@jarvis/config": "workspace:*",
     "@jarvis/core": "workspace:*",
+    "@jarvis/gateway": "workspace:*",
     "@jarvis/security": "workspace:*",
     "@jarvis/store-memory": "workspace:*",
-    "@jarvis/store-sqlite": "workspace:*"
+    "@jarvis/store-sqlite": "workspace:*",
+    "ask-sdk-express-adapter": "2.14.0"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json"

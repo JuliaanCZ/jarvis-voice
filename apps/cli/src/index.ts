@@ -1,5 +1,6 @@
 import { execSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { createInterface } from 'node:readline';
 import { parseArgs } from 'node:util';
 
 import { KeyUnavailableError } from '@jarvis/security';
@@ -8,6 +9,11 @@ import { calendarList } from './commands/calendar-list.js';
 import { configValidate, type Output } from './commands/config-validate.js';
 import { runDoctor, type DoctorEnvironment, type MasterKeyStatus } from './commands/doctor.js';
 import { keysInit } from './commands/keys-init.js';
+import { calibrateReport, calibrateStart } from './commands/calibrate.js';
+import { gatewayCommand, productionDeps } from './commands/gateway.js';
+import { pairOpen, productionPair, pairRevoke, pairStatus } from './commands/pair.js';
+import { statusCommand } from './commands/status.js';
+import { skillRender } from './commands/skill-render.js';
 import { simulateCommand } from './commands/simulate-command.js';
 import { systemKeyProvider } from './system-key.js';
 
@@ -15,7 +21,15 @@ const USAGE = `uso:
   jarvis config validate [--file <ruta>] [--strict] [--json]
   jarvis doctor [--file <ruta>]
   jarvis simulate [--script <archivo>] [--db <ruta>]
-  jarvis calendar list [--db <ruta>]
+  jarvis calendar list [--db <ruta>] [--file <ruta>]
+  jarvis skill render [--file <ruta>] [--out <archivo>]
+  jarvis gateway --db <ruta> [--file <ruta>]
+  jarvis calibrate start --db <ruta> [--file <ruta>]
+  jarvis calibrate report [--file <ruta>]
+  jarvis status --db <ruta> [--file <ruta>]
+  jarvis pair --db <ruta> [--file <ruta>]
+  jarvis pair status --db <ruta> [--file <ruta>]
+  jarvis pair revoke --id <identidad> --db <ruta> [--file <ruta>]
   jarvis keys init --backend memory|dpapi`;
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
@@ -51,8 +65,16 @@ const COMMANDS: Record<string, readonly string[]> = {
   'config validate': ['file', 'strict', 'json'],
   doctor: ['file'],
   simulate: ['script', 'db'],
-  'calendar list': ['db'],
+  'calendar list': ['db', 'file'],
   'keys init': ['backend'],
+  'skill render': ['file', 'out'],
+  gateway: ['file', 'db'],
+  'calibrate start': ['file', 'db'],
+  'calibrate report': ['file'],
+  status: ['file', 'db'],
+  pair: ['file', 'db'],
+  'pair status': ['file', 'db'],
+  'pair revoke': ['file', 'db', 'id'],
 };
 
 async function main(argv: string[], output: Output): Promise<number> {
@@ -72,6 +94,8 @@ async function main(argv: string[], output: Output): Promise<number> {
         script: { type: 'string' },
         db: { type: 'string' },
         backend: { type: 'string' },
+        out: { type: 'string' },
+        id: { type: 'string' },
       },
     });
   } catch {
@@ -101,8 +125,39 @@ async function main(argv: string[], output: Output): Promise<number> {
     }
     case 'simulate':
       return simulateCommand({ script: values.script, db: values.db }, output);
+    case 'skill render':
+      return skillRender({ file: values.file ?? 'jarvis.config.yaml', out: values.out }, output);
+    case 'gateway':
+      if (!values.db) return usage();
+      return gatewayCommand({ file: values.file ?? 'jarvis.config.yaml', db: values.db }, output);
+    case 'status':
+      if (!values.db) return usage();
+      return statusCommand({ file: values.file ?? 'jarvis.config.yaml', db: values.db }, output);
+    case 'calibrate report':
+      return calibrateReport(values.file ?? 'jarvis.config.yaml', output);
+    case 'calibrate start': {
+      if (!values.db) return usage();
+      const lines = createInterface({ input: process.stdin });
+      return calibrateStart({ file: values.file ?? 'jarvis.config.yaml', db: values.db }, output, {
+        ...productionDeps,
+        lines,
+      });
+    }
+    case 'pair':
+    case 'pair status':
+    case 'pair revoke': {
+      if (!values.db) return usage();
+      const target = { file: values.file ?? 'jarvis.config.yaml', db: values.db };
+      if (command === 'pair status') return pairStatus(target, output);
+      if (command === 'pair revoke') {
+        return values.id ? pairRevoke({ ...target, id: values.id }, output) : usage();
+      }
+      const stop = new AbortController();
+      process.once('SIGINT', () => stop.abort());
+      return pairOpen(target, output, { ...productionPair, signal: stop.signal });
+    }
     case 'calendar list':
-      return calendarList({ db: values.db }, output);
+      return calendarList({ db: values.db, file: values.file }, output);
     default:
       if (values.backend !== 'memory' && values.backend !== 'dpapi') return usage();
       return keysInit(values.backend, output);

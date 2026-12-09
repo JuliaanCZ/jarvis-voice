@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
-import { purge } from '@jarvis/core';
+import { purge, StoreConflictError } from '@jarvis/core';
 import { DecryptionError, KeyUnavailableError, MemoryKeyProvider } from '@jarvis/security';
 import { afterAll, describe, expect, it } from 'vitest';
 
@@ -14,6 +14,8 @@ import {
   sampleApproval,
   sampleCapture,
   sampleDraft,
+  sampleIdentity,
+  sampleWindow,
   samplePayload,
   sampleProposal,
 } from '../../core/test/store-contract.js';
@@ -248,7 +250,7 @@ describe('sqlite: captura guiada, propuestas y migración', () => {
     await store.close();
 
     const after = new DatabaseSync(file);
-    expect(after.prepare('PRAGMA user_version').get()?.['user_version']).toBe(3);
+    expect(after.prepare('PRAGMA user_version').get()?.['user_version']).toBe(5);
     after.close();
     // Y se puede volver a abrir sin repetir la migración.
     const again = await openSqliteStore({ file, installationId, keyProvider });
@@ -286,7 +288,94 @@ describe('sqlite: captura guiada, propuestas y migración', () => {
     expect(await store.transaction((tx) => tx.getAction('x-1')?.status)).toBe('pendiente');
     await store.close();
     const after = new DatabaseSync(file);
-    expect(after.prepare('PRAGMA user_version').get()?.['user_version']).toBe(3);
+    expect(after.prepare('PRAGMA user_version').get()?.['user_version']).toBe(5);
     after.close();
+  });
+
+  it('una base de la versión 3 conserva sus acciones y estrena la lista de identidades', async () => {
+    const directory = newDirectory();
+    const file = join(directory, 'jarvis.db');
+    const keyProvider = await newKey();
+    const old = await openSqliteStore({ file, installationId, keyProvider, maxSchemaVersion: 3 });
+    await old.transaction((tx) => {
+      tx.ensurePrincipal('hash-1', 'p-1', 1);
+      tx.insertProposal(sampleProposal('r-1'));
+      tx.insertAction(sampleAction('x-1', 'r-1'));
+    });
+    await old.close();
+    const before = new DatabaseSync(file);
+    expect(before.prepare('PRAGMA user_version').get()?.['user_version']).toBe(3);
+    expect(
+      before.prepare("SELECT name FROM sqlite_master WHERE name = 'identities'").get(),
+    ).toBeUndefined();
+    before.close();
+
+    const store = await openSqliteStore({ file, installationId, keyProvider });
+    expect(await store.transaction((tx) => tx.getAction('x-1')?.status)).toBe('pendiente');
+    await store.transaction((tx) => tx.insertIdentity(sampleIdentity('i-1', 'huella')));
+    expect(await store.transaction((tx) => tx.getIdentity('huella')?.id)).toBe('i-1');
+    await store.close();
+  });
+
+  it('la lista de identidades está aislada por instalación', async () => {
+    const directory = newDirectory();
+    const file = join(directory, 'jarvis.db');
+    const keyProvider = await newKey();
+    const a = await openSqliteStore({ file, installationId, keyProvider });
+    await a.transaction((tx) => tx.insertIdentity(sampleIdentity('i-1', 'huella')));
+    await a.close();
+    const b = await openSqliteStore({
+      file,
+      installationId: 'jv-otrainstalacionotrainstal',
+      keyProvider,
+    });
+    expect(await b.transaction((tx) => tx.getIdentity('huella'))).toBeUndefined();
+    expect(await b.transaction((tx) => tx.listIdentities())).toEqual([]);
+    await b.close();
+  });
+
+  it('una base de la versión 4 conserva sus identidades y estrena las ventanas de emparejamiento', async () => {
+    const directory = newDirectory();
+    const file = join(directory, 'jarvis.db');
+    const keyProvider = await newKey();
+    const old = await openSqliteStore({ file, installationId, keyProvider, maxSchemaVersion: 4 });
+    await old.transaction((tx) => tx.insertIdentity(sampleIdentity('i-1', 'huella')));
+    await old.close();
+    const before = new DatabaseSync(file);
+    expect(before.prepare('PRAGMA user_version').get()?.['user_version']).toBe(4);
+    expect(
+      before.prepare("SELECT name FROM sqlite_master WHERE name = 'pairing_windows'").get(),
+    ).toBeUndefined();
+    before.close();
+
+    const store = await openSqliteStore({ file, installationId, keyProvider });
+    expect(await store.transaction((tx) => tx.getIdentity('huella')?.id)).toBe('i-1');
+    expect(await store.transaction((tx) => tx.getPairingWindow())).toBeUndefined();
+    await store.close();
+  });
+
+  it('la ventana de emparejamiento sobrevive a un reinicio y se actualiza', async () => {
+    const directory = newDirectory();
+    const file = join(directory, 'jarvis.db');
+    const keyProvider = await newKey();
+    const first = await openSqliteStore({ file, installationId, keyProvider });
+    const older = sampleWindow('w-1');
+    const newer = sampleWindow('w-2');
+    await first.transaction((tx) => {
+      tx.insertPairingWindow(older);
+      tx.insertPairingWindow(newer);
+      tx.updatePairingWindow({ ...newer, failedAttempts: 2, closedAt: 9000 });
+    });
+    await first.close();
+    const second = await openSqliteStore({ file, installationId, keyProvider });
+    expect(await second.transaction((tx) => tx.getPairingWindow())).toEqual({
+      ...newer,
+      failedAttempts: 2,
+      closedAt: 9000,
+    });
+    await expect(
+      second.transaction((tx) => tx.updatePairingWindow(sampleWindow('w-9'))),
+    ).rejects.toThrow(StoreConflictError);
+    await second.close();
   });
 });

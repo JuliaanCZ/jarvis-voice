@@ -1,12 +1,18 @@
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { PHRASE_INTENTS } from '../src/calibration.js';
+import {
+  CalibrationFileError,
+  loadCalibrationData,
+  PHRASE_INTENTS,
+  readCalibration,
+  saveCalibrationData,
+} from '../src/calibration.js';
 import { validateConfigFile, validateConfigText } from '../src/load.js';
 import { normalizePhrase } from '../src/phrases.js';
 import { baseConfig, errorMessages, toYaml } from './helpers.js';
@@ -199,5 +205,53 @@ describe('normalizePhrase', () => {
     ['pingüino', 'pinguino'],
   ])('%s → %s', (input, expected) => {
     expect(normalizePhrase(input)).toBe(expected);
+  });
+});
+
+describe('calibration.json con muestras', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'jarvis calibracion '));
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, 'calibration.json');
+  const at = '2026-12-14T10:00:00-05:00';
+  const sample = {
+    intent: 'process',
+    trial: '1m',
+    said: 'listo procesa',
+    heard: 'listo procesa',
+    alexaIntent: 'DictarIntent',
+    activated: 'process',
+    at,
+  } as const;
+
+  it('un archivo con solo aprobaciones sigue siendo válido y sin muestras', () => {
+    writeFileSync(file, JSON.stringify({ version: 1, approved: [] }));
+    expect(loadCalibrationData(file)).toEqual({ approved: [], samples: [] });
+    expect(readCalibration(file).status).toBe('ok');
+  });
+
+  it('guarda y vuelve a leer muestras y aprobaciones; readCalibration las acepta', () => {
+    const data = {
+      approved: [{ intent: 'process' as const, phrase: 'listo procesa', approvedAt: at }],
+      samples: [sample, { ...sample, trial: 'dictado' as const, activated: null }],
+    };
+    saveCalibrationData(file, data);
+    expect(loadCalibrationData(file)).toEqual(data);
+    expect(existsSync(`${file}.nuevo`)).toBe(false);
+    const read = readCalibration(file);
+    expect(read.status === 'ok' && read.approved.has('process:listo procesa')).toBe(true);
+  });
+
+  it('un archivo ausente es una calibración vacía y uno dañado lanza el error', () => {
+    expect(loadCalibrationData(join(dir, 'no-existe.json'))).toEqual({ approved: [], samples: [] });
+    writeFileSync(file, '{no es json');
+    expect(() => loadCalibrationData(file)).toThrow(CalibrationFileError);
+    writeFileSync(
+      file,
+      JSON.stringify({ version: 1, approved: [], samples: [{ ...sample, trial: '5m' }] }),
+    );
+    expect(() => loadCalibrationData(file)).toThrow(CalibrationFileError);
+    expect(readCalibration(file).status).toBe('invalid');
+    writeFileSync(file, JSON.stringify({ version: 1, approved: [], extra: 1 }));
+    expect(() => loadCalibrationData(file)).toThrow(CalibrationFileError);
   });
 });

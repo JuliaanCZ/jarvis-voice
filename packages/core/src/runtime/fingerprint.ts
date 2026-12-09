@@ -11,6 +11,10 @@ export type FingerprintDomain =
   /** Identificador de evento derivado de una propuesta. */
   | 'evento'
   /** La lista de propuestas que se leyó. */
-  | 'lectura';
+  | 'lectura'
+  /** El `personId` que Alexa entrega cuando reconoce la voz. */
+  | 'persona'
+  /** El código de cuatro dígitos de una ventana de emparejamiento. */
+  | 'emparejamiento';
 
 export type Fingerprint = (domain: FingerprintDomain, value: string) => string;

@@ -79,3 +79,55 @@ describe('jarvis doctor', () => {
     }
   });
 });
+
+describe('jarvis skill render (proceso real)', () => {
+  it('imprime el modelo y rechaza opciones de otro comando', () => {
+    const run = (...args: string[]) =>
+      spawnSync(process.execPath, ['--conditions=jarvis-source', '--import', 'tsx', CLI, ...args], {
+        cwd: ROOT,
+        encoding: 'utf8',
+      });
+    const ok = run('skill', 'render', '--file', 'config/demo.config.yaml');
+    expect(ok.status).toBe(0);
+    expect(JSON.parse(ok.stdout).interactionModel.languageModel.invocationName).toBe(
+      'asistente jarvis',
+    );
+    expect(run('skill', 'render', '--strict').status).toBe(2);
+    expect(run('skill').status).toBe(2);
+  });
+});
+
+describe('jarvis gateway (proceso real)', () => {
+  it('exige --db y rechaza la configuración de demostración sin abrir nada', () => {
+    const run = (...args: string[]) =>
+      spawnSync(process.execPath, ['--conditions=jarvis-source', '--import', 'tsx', CLI, ...args], {
+        cwd: ROOT,
+        encoding: 'utf8',
+        env: { ...process.env, JARVIS_SIN_ALMACEN_DEL_SISTEMA: '1' },
+      });
+    expect(run('gateway', '--file', 'config/demo.config.yaml').status).toBe(2);
+    const demo = run('gateway', '--db', 'no-se-crea.db', '--file', 'config/demo.config.yaml');
+    expect(demo.status).toBe(1);
+    expect(demo.stderr).toContain('mode: demo no admite el gateway');
+  });
+});
+
+describe('jarvis pair y calibrate (proceso real)', () => {
+  it('exigen --db y no aceptan opciones de otro comando', () => {
+    const run = (...args: string[]) =>
+      spawnSync(process.execPath, ['--conditions=jarvis-source', '--import', 'tsx', CLI, ...args], {
+        cwd: ROOT,
+        encoding: 'utf8',
+        env: { ...process.env, JARVIS_SIN_ALMACEN_DEL_SISTEMA: '1' },
+      });
+    expect(run('pair').status).toBe(2);
+    expect(run('pair', 'status').status).toBe(2);
+    expect(run('pair', 'revoke', '--db', 'x.db').status).toBe(2);
+    expect(run('pair', 'revoke', '--db', 'x.db', '--strict').status).toBe(2);
+    expect(run('calibrate', 'start').status).toBe(2);
+    expect(run('calibrate', 'report', '--db', 'x.db').status).toBe(2);
+    const demo = run('calibrate', 'report', '--file', 'config/demo.config.yaml');
+    expect(demo.status).toBe(0);
+    expect(demo.stdout).toContain('frases cumplen');
+  });
+});

@@ -67,7 +67,10 @@ export type FingerprintDomain =
   | 'propuesta'
   | 'duplicado'
   | 'evento'
-  | 'lectura';
+  | 'lectura'
+  | 'persona'
+  /** El código de cuatro dígitos de una ventana de emparejamiento. */
+  | 'emparejamiento';
 
 /** HMAC con clave propia: sin ella no se puede adivinar el valor probando candidatos. */
 export type Fingerprint = (domain: FingerprintDomain, value: string) => string;

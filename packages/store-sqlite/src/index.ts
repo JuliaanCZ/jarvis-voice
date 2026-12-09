@@ -9,6 +9,8 @@ import {
   StoreConflictError,
   type Action,
   type Approval,
+  type Identity,
+  type PairingWindow,
   type AuditEntry,
   type Authorization,
   type Capture,
@@ -23,7 +25,13 @@ import {
 import { deriveKeys, type KeyProvider, type Keys } from '@jarvis/security';
 
 /** Cada migración sube `user_version` en uno; la lista no se reordena ni se edita. */
-const MIGRATIONS = ['0001_init.sql', '0002_captura.sql', '0003_acciones.sql'] as const;
+const MIGRATIONS = [
+  '0001_init.sql',
+  '0002_captura.sql',
+  '0003_acciones.sql',
+  '0004_identidades.sql',
+  '0005_emparejamiento.sql',
+] as const;
 const SCHEMA_VERSION = MIGRATIONS.length;
 const KEY_CHECK = 'jarvis';
 const SQLITE_CONSTRAINT = 19;
@@ -247,6 +255,25 @@ function transactionOn(
     retryAt: nullable<number>(row['retry_at']),
     createdAt: number(row['created_at']),
     updatedAt: number(row['updated_at']),
+  });
+
+  const toIdentity = (row: Row): Identity => ({
+    id: text(row['id']),
+    userHash: text(row['user_hash']),
+    personHash: nullable<string>(row['person_hash']),
+    personSeen: number(row['person_seen']) === 1,
+    pairedAt: number(row['paired_at']),
+    revokedAt: nullable<number>(row['revoked_at']),
+  });
+
+  const toWindow = (row: Row): PairingWindow => ({
+    id: text(row['id']),
+    codeHash: text(row['code_hash']),
+    openedAt: number(row['opened_at']),
+    expiresAt: number(row['expires_at']),
+    failedAttempts: number(row['failed_attempts']),
+    consumedAt: nullable<number>(row['consumed_at']),
+    closedAt: nullable<number>(row['closed_at']),
   });
 
   const toApproval = (row: Row): Approval => ({
@@ -529,6 +556,79 @@ function transactionOn(
         a.id,
       );
       if (changed === 0) throw new StoreConflictError('acción inexistente');
+    },
+
+    getIdentity(userHash) {
+      const row = get(
+        'SELECT * FROM identities WHERE installation_id = ? AND user_hash = ?',
+        installationId,
+        userHash,
+      );
+      return row && toIdentity(row);
+    },
+    listIdentities() {
+      return all(
+        'SELECT * FROM identities WHERE installation_id = ? ORDER BY rowid',
+        installationId,
+      ).map(toIdentity);
+    },
+    insertIdentity(i) {
+      run(
+        'INSERT INTO identities VALUES (?, ?, ?, ?, ?, ?, ?)',
+        installationId,
+        i.id,
+        i.userHash,
+        i.personHash,
+        i.personSeen ? 1 : 0,
+        i.pairedAt,
+        i.revokedAt,
+      );
+    },
+    updateIdentity(i) {
+      const changed = run(
+        `UPDATE identities SET person_hash = ?, person_seen = ?, paired_at = ?, revoked_at = ?
+         WHERE installation_id = ? AND id = ?`,
+        i.personHash,
+        i.personSeen ? 1 : 0,
+        i.pairedAt,
+        i.revokedAt,
+        installationId,
+        i.id,
+      );
+      if (changed === 0) throw new StoreConflictError('identidad inexistente');
+    },
+
+    getPairingWindow() {
+      const row = get(
+        'SELECT * FROM pairing_windows WHERE installation_id = ? ORDER BY rowid DESC LIMIT 1',
+        installationId,
+      );
+      return row && toWindow(row);
+    },
+    insertPairingWindow(w) {
+      run(
+        'INSERT INTO pairing_windows VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        installationId,
+        w.id,
+        w.codeHash,
+        w.openedAt,
+        w.expiresAt,
+        w.failedAttempts,
+        w.consumedAt,
+        w.closedAt,
+      );
+    },
+    updatePairingWindow(w) {
+      const changed = run(
+        `UPDATE pairing_windows SET failed_attempts = ?, consumed_at = ?, closed_at = ?
+         WHERE installation_id = ? AND id = ?`,
+        w.failedAttempts,
+        w.consumedAt,
+        w.closedAt,
+        installationId,
+        w.id,
+      );
+      if (changed === 0) throw new StoreConflictError('ventana inexistente');
     },
 
     getApproval(id) {

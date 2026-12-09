@@ -54,9 +54,24 @@ const FIXED: ReadonlyArray<[Command, readonly string[]]> = [
   ['cancelar', ['cancela', 'para']],
   ['reintentar', ['reintenta']],
   ['ayuda', ['ayuda']],
-  ['agregar_entrega', ['agrega una entrega', 'agregar una entrega']],
-  ['agregar_prueba', ['agrega una prueba', 'agregar una prueba']],
-  ['agregar_estudio', ['agrega un bloque de estudio', 'agregar un bloque de estudio']],
+  // Alexa puede transcribir el artículo «un» o «una» como el dígito 1.
+  [
+    'agregar_entrega',
+    ['agrega una entrega', 'agregar una entrega', 'agrega 1 entrega', 'agregar 1 entrega'],
+  ],
+  [
+    'agregar_prueba',
+    ['agrega una prueba', 'agregar una prueba', 'agrega 1 prueba', 'agregar 1 prueba'],
+  ],
+  [
+    'agregar_estudio',
+    [
+      'agrega un bloque de estudio',
+      'agregar un bloque de estudio',
+      'agrega 1 bloque de estudio',
+      'agregar 1 bloque de estudio',
+    ],
+  ],
   ['cambiar_titulo', ['cambia el titulo']],
   ['cambiar_fecha', ['cambia la fecha']],
   ['cambiar_hora', ['cambia la hora']],

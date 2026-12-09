@@ -1,10 +1,25 @@
-export { PHRASE_INTENTS, readCalibration, type PhraseIntent } from './calibration.js';
+export {
+  calibrationKey,
+  CalibrationFileError,
+  loadCalibrationData,
+  PHRASE_INTENTS,
+  readCalibration,
+  saveCalibrationData,
+  TRIALS,
+  type CalibrationApproval,
+  type CalibrationData,
+  type CalibrationSample,
+  type PhraseIntent,
+  type Trial,
+} from './calibration.js';
 export { checkInvocationName } from './invocation-name.js';
 export { SUPPORTED_LOCALES } from './locale.js';
 export {
   ConfigReadError,
+  loadConfigFile,
   validateConfigFile,
   validateConfigText,
+  type LoadedConfig,
   type ValidateOptions,
 } from './load.js';
 export { normalizePhrase } from './phrases.js';
