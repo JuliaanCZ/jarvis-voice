@@ -81,6 +81,15 @@ importers:
         specifier: workspace:*
         version: link:../core
 
+  packages/store-sqlite:
+    dependencies:
+      '@jarvis/core':
+        specifier: workspace:*
+        version: link:../core
+      '@jarvis/security':
+        specifier: workspace:*
+        version: link:../security
+
 packages:
 
   '@babel/helper-string-parser@7.29.17':

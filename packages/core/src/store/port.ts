@@ -82,7 +82,9 @@ export interface Store {
 }
 
 export function assertSynchronous(value: unknown): void {
-  if (typeof (value as { then?: unknown } | null)?.then === 'function') {
-    throw new StoreConflictError('la transacción no puede ser asíncrona');
-  }
+  const promise = value as PromiseLike<unknown> | null | undefined;
+  if (typeof promise?.then !== 'function') return;
+  // El rechazo posterior de esa promesa ya no interesa: la transacción falla aquí.
+  promise.then(undefined, () => undefined);
+  throw new StoreConflictError('la transacción no puede ser asíncrona');
 }
