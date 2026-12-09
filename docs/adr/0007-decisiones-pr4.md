@@ -63,14 +63,14 @@ fijaba o lo que la implementación obligó a precisar.
 10. **`personId` solo se mide.** El servicio registra si Alexa lo entregó (D-6), sin exigirlo ni
     comparar con él. El resultado se anota en la prueba física.
 
-## Puntos abiertos (se comprueban con el Echo)
+## Resultados del Echo y puntos abiertos
 
 - **Puerto 443 frente a 8443.** La documentación de Amazon para endpoints HTTPS indica el puerto 443,
   y el plan reserva el 443 de Tailscale a Serve (la bandeja, que llega en un PR posterior) y publica
-  Alexa en 8443 [H-26]. No se pudo comprobar sin una cuenta de desarrollador si la consola acepta 8443. Si la rechaza, la guía de instalación da el camino: usar el 443 para Funnel mientras la bandeja
-  no exista, dejándolo anotado. La configuración sigue rechazando `funnelPort: 443`.
+  Alexa en 8443 [H-26]. La prueba física usó el 443 y funcionó. Queda pendiente comprobar si Amazon
+  acepta el puerto 8443. La configuración sigue rechazando `funnelPort: 443`.
 - **Ruta en Funnel.** La documentación de Tailscale no dice qué responde Funnel a las rutas que no
   coinciden con `--set-path`. Por eso el gateway rechaza todo salvo `POST /alexa` aunque Funnel
-  limitara la ruta, y la guía pide comprobar desde fuera qué ocurre realmente.
-- **Calibración real.** Las pruebas automáticas usan datos sintéticos. El 10/10 a 1 m y a 3 m solo se
-  puede medir con el Echo.
+  limitara la ruta. El endpoint público respondió 404 a `GET /` y `GET /otra`, y 405 a `GET /alexa`.
+- **Calibración real.** Las cuatro frases aprobaron la calibración en un Echo en `es-US`. Alexa no
+  entregó `personId` durante el emparejamiento de esa prueba.

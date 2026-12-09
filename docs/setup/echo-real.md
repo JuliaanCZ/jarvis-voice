@@ -95,28 +95,28 @@ Internet por HTTPS.
      imprime un enlace para habilitarlo si falta).
    - Los certificados `*.ts.net` aparecen en registros públicos de transparencia: si el nombre del equipo
      te identifica, cámbialo antes (Machines → Edit machine name).
-2. Arranca primero **el modo de calibración** (paso 5) o el gateway operativo (paso 7); Funnel solo reenvía
+2. Arranca primero **el modo de calibración** (paso 4) o el gateway operativo (paso 6); Funnel solo reenvía
    a un puerto que ya escucha.
 3. Publica el puerto, limitado a la ruta de Alexa:
 
    ```powershell
-   tailscale funnel --bg --https=8443 --set-path=/alexa http://127.0.0.1:7001/alexa
+   tailscale funnel --bg --https=443 --set-path=/alexa http://127.0.0.1:7001/alexa
    tailscale funnel status
    ```
 
-   `funnel status` debe mostrar `https://<equipo>.<tailnet>.ts.net:8443/alexa` apuntando a
+   `funnel status` debe mostrar `https://<equipo>.<tailnet>.ts.net/alexa` apuntando a
    `http://127.0.0.1:7001/alexa`. Si tu versión de Tailscale rechaza `--set-path`, publica el puerto
-   completo (`tailscale funnel --bg --https=8443 http://127.0.0.1:7001`) y apóyate en el gateway, que
+   completo (`tailscale funnel --bg --https=443 http://127.0.0.1:7001`) y apóyate en el gateway, que
    rechaza todo lo que no sea `POST /alexa`.
 
 4. **Comprueba desde fuera** (otra red, o el teléfono con el Wi‑Fi apagado, o `curl.exe` desde un equipo
    ajeno), y anota el resultado:
 
    ```powershell
-   curl.exe -i -X POST https://<equipo>.<tailnet>.ts.net:8443/alexa -d "{}"   # esperado: 400
-   curl.exe -i          https://<equipo>.<tailnet>.ts.net:8443/alexa            # esperado: 405 o 404
-   curl.exe -i          https://<equipo>.<tailnet>.ts.net:8443/                 # esperado: 404
-   curl.exe -i          https://<equipo>.<tailnet>.ts.net:8443/otra             # esperado: 404
+   curl.exe -i -X POST https://<equipo>.<tailnet>.ts.net/alexa -d "{}"   # esperado: 400
+   curl.exe -i          https://<equipo>.<tailnet>.ts.net/alexa           # esperado: 405 o 404
+   curl.exe -i          https://<equipo>.<tailnet>.ts.net/                # esperado: 404
+   curl.exe -i          https://<equipo>.<tailnet>.ts.net/otra            # esperado: 404
    ```
 
    El primero debe llegar al gateway (verás `gateway: 400 firma` en su terminal). Para los otros, mira si
@@ -124,22 +124,18 @@ Internet por HTTPS.
    ruta; si aparece, la filtró el gateway. En ambos casos solo `POST /alexa` es operativa. **Anota qué
    observaste**: la documentación de Tailscale no dice qué responde Funnel a una ruta que no coincide.
 
-5. En Amazon, **Build → Endpoint → Default Region**: `https://<equipo>.<tailnet>.ts.net:8443/alexa` →
+5. En Amazon, **Build → Endpoint → Default Region**: `https://<equipo>.<tailnet>.ts.net/alexa` →
    **Save Endpoint**.
 
-> **Puerto 443 frente a 8443.** La documentación de Amazon indica el puerto 443 para el endpoint HTTPS; el
-> plan usa 8443 porque reserva el 443 de Tailscale a `serve` (la bandeja, que llega más adelante). Prueba
-> primero con 8443. Si la consola rechaza la URL o el Echo responde «hubo un problema con la skill»
-> aunque el gateway está activo, vuelve a publicar en el 443 mientras la bandeja no exista
-> (`tailscale funnel --bg --https=443 --set-path=/alexa http://127.0.0.1:7001/alexa`, y la URL sin
-> `:8443`) y **anótalo**. `remote.funnelPort` se queda en 8443: la configuración rechaza 443.
+> La prueba directa del PR-4 usa el puerto HTTPS 443 que documenta Amazon. `remote.funnelPort` conserva
+> el 8443 previsto para el despliegue posterior. El comando de Tailscale configura por separado el puerto
+> público de esta prueba.
 
 ### Apagar Funnel
 
 ```powershell
-tailscale funnel --https=8443 off     # o, si usaste el 443: tailscale funnel --https=443 off
-tailscale funnel status               # debe decir «No serve config»
-tailscale funnel reset                # borra toda la configuración de Funnel/Serve de este equipo
+tailscale funnel --https=443 --set-path=/alexa off
+tailscale funnel status
 ```
 
 Apágalo al terminar cada sesión de prueba. Con Funnel apagado el Echo no llega al gateway.
@@ -259,9 +255,17 @@ Con el gateway operativo y Funnel activos:
 5. **Calibración.** 10 de 10 a 1 m y a 3 m, sin activaciones con frases parecidas ni dentro de un dictado
    (paso 5). Anota el `personId`: si Alexa lo entregó en es-US (D-6).
 
-Lo que **no** se pudo probar sin el Echo queda como pendiente explícito en el informe de la prueba: la
-calibración real, el comportamiento de `--set-path` en tu versión de Funnel, el puerto 443 frente al 8443
-y la entrega de `personId`.
+### Resultado de la prueba física del PR-4
+
+- El Echo en `es-US` se emparejó y conservó el acceso al reiniciar el gateway. En ese emparejamiento
+  Alexa no entregó `personId`.
+- El Echo recuperó el dictado tras el cierre de sesión por silencio. Repetir «listo, procesa» tras un
+  envío completado dejó un solo trabajo ficticio nuevo.
+- Las cuatro frases de control aprobaron la calibración a 1 m, a 3 m, con frases parecidas y con dictado.
+- Se guardó una entrega tras leer el título y el vencimiento. Alexa transcribió «agrega 1 entrega», caso
+  cubierto por la prueba del gateway tras corregir el intérprete.
+- La conexión directa con Amazon funcionó por el puerto HTTPS 443. El endpoint público devolvió 404 a
+  `GET /` y `GET /otra`, y 405 a `GET /alexa`. Queda pendiente comprobar el puerto 8443.
 
 ## Qué mirar cuando algo falla
 
