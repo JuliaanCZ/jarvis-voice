@@ -1,9 +1,18 @@
 import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
 
 import { LineCounter, parseDocument } from 'yaml';
 
-import type { Finding, ValidationResult } from './report.js';
-import { checkSchema } from './schema.js';
+import { calibrationKey, PHRASE_INTENTS, readCalibration } from './calibration.js';
+import { safeText, type Finding, type ValidationResult } from './report.js';
+import {
+  checkRules,
+  checkSchema,
+  EXAMPLE_INSTALLATION_ID,
+  valueAt,
+  ZERO_SKILL_ID,
+} from './schema.js';
+import { findSecrets } from './secrets-guard.js';
 
 export class ConfigReadError extends Error {
   constructor(readonly file: string) {
@@ -33,20 +42,85 @@ function parseYaml(text: string): ParsedYaml {
   }
 }
 
-export function validateConfigText(text: string): ValidationResult {
+export interface ValidateOptions {
+  /** Convierte los avisos en errores. */
+  strict?: boolean;
+  /** Carpeta contra la que se resuelve `calibrationFile`. */
+  baseDir?: string;
+}
+
+/** Avisos W1–W3 y errores del archivo de calibración. No aplican en la demo. */
+function checkReadiness(raw: unknown, baseDir: string) {
+  const errors: Finding[] = [];
+  const warnings: Finding[] = [];
+  const at = (path: string) => valueAt(raw, path.split('.'));
+  if (at('installation.mode') === 'demo') return { errors, warnings };
+
+  if (at('alexa.skillId') === ZERO_SKILL_ID) {
+    warnings.push({
+      path: 'alexa.skillId',
+      message: 'skillId de ejemplo: reemplázalo por el de tu skill',
+    });
+  }
+  if (at('installation.id') === EXAMPLE_INSTALLATION_ID) {
+    warnings.push({
+      path: 'installation.id',
+      message: 'installation.id de ejemplo: genera uno propio',
+    });
+  }
+
+  const file = at('alexa.calibrationFile');
+  if (typeof file !== 'string' || file === '') return { errors, warnings };
+  const calibration = readCalibration(resolve(baseDir, file));
+  if (calibration.status === 'invalid') {
+    const path = 'alexa.calibrationFile';
+    errors.push({
+      path,
+      message: `valor inválido en ${path}: el archivo de calibración no se puede leer o no cumple el formato`,
+    });
+    return { errors, warnings };
+  }
+
+  for (const intent of PHRASE_INTENTS) {
+    const phrases = at(`alexa.phrases.${intent}`);
+    if (!Array.isArray(phrases)) continue;
+    phrases.forEach((phrase: unknown, index) => {
+      if (typeof phrase !== 'string') return;
+      if (calibration.approved.has(calibrationKey(intent, phrase))) return;
+      warnings.push({
+        path: `alexa.phrases.${intent}[${index}]`,
+        message: `frase de control sin calibrar: «${safeText(phrase)}»`,
+      });
+    });
+  }
+  return { errors, warnings };
+}
+
+export function validateConfigText(text: string, options: ValidateOptions = {}): ValidationResult {
   const parsed = parseYaml(text);
   if ('error' in parsed) return { ok: false, errors: [parsed.error], warnings: [] };
 
-  const errors = checkSchema(parsed.value);
-  return { ok: errors.length === 0, errors, warnings: [] };
+  const raw = parsed.value;
+  const secrets = findSecrets(raw);
+  const readiness = checkReadiness(raw, options.baseDir ?? process.cwd());
+  let errors = [...secrets, ...checkSchema(raw), ...checkRules(raw), ...readiness.errors];
+  let { warnings } = readiness;
+  if (options.strict) {
+    errors = [...errors, ...warnings];
+    warnings = [];
+  }
+  return { ok: errors.length === 0, errors, warnings };
 }
 
-export function validateConfigFile(file: string): ValidationResult {
+export function validateConfigFile(
+  file: string,
+  options: Omit<ValidateOptions, 'baseDir'> = {},
+): ValidationResult {
   let text: string;
   try {
     text = readFileSync(file, 'utf8');
   } catch {
     throw new ConfigReadError(file);
   }
-  return validateConfigText(text);
+  return validateConfigText(text, { ...options, baseDir: dirname(resolve(file)) });
 }

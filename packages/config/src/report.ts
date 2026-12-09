@@ -9,11 +9,19 @@ export interface ValidationResult {
   warnings: Finding[];
 }
 
+const UNSAFE_TO_ECHO =
+  /gh[pousr]_|github_pat_|sk-|AIza|GOCSPX-|xox[abpr]-|ya29\.|1\/\/|-----BEGIN|amzn1\.ask\.skill\./;
+
+/** Nunca se repite en la salida un texto que pueda ser un secreto. */
+export function safeText(text: string): string {
+  return UNSAFE_TO_ECHO.test(text) ? '[oculto]' : text;
+}
+
 export function formatPath(segments: ReadonlyArray<PropertyKey>): string {
   let path = '';
   for (const segment of segments) {
     if (typeof segment === 'number') path += `[${segment}]`;
-    else path += path ? `.${String(segment)}` : String(segment);
+    else path += `${path ? '.' : ''}${safeText(String(segment))}`;
   }
   return path || '(raíz)';
 }

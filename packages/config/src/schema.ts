@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 import { checkInvocationName } from './invocation-name.js';
 import { isSupportedLocale, SUPPORTED_LOCALES } from './locale.js';
-import { formatPath, type Finding } from './report.js';
+import { formatPath, safeText, type Finding } from './report.js';
 import { isValidTimeZone } from './timezone.js';
 
 /** Datos de un error propio; de aquí salen los mensajes exactos. */
@@ -131,11 +131,11 @@ function problemFinding(path: string, problem: Problem): Finding {
     case 'range':
       return { path, message: `fuera de rango en ${path}: ${problem.min}–${problem.max}` };
     case 'timezone':
-      return { path, message: `zona horaria inválida: ${problem.value}` };
+      return { path, message: `zona horaria inválida: ${safeText(problem.value)}` };
     case 'locale':
       return {
         path,
-        message: `idioma no soportado: ${problem.value} (soportados: ${SUPPORTED_LOCALES.join(', ')})`,
+        message: `idioma no soportado: ${safeText(problem.value)} (soportados: ${SUPPORTED_LOCALES.join(', ')})`,
       };
     case 'invocation':
       return { path, message: problem.message };
@@ -165,4 +165,81 @@ export function checkSchema(raw: unknown): Finding[] {
     }
     return [invalidValue(path, 'tipo o formato no admitido')];
   });
+}
+
+export const ZERO_SKILL_ID = 'amzn1.ask.skill.00000000-0000-0000-0000-000000000000';
+export const EXAMPLE_INSTALLATION_ID = 'jv-demodemodemodemodemodemode';
+
+const ALLOWED_ANTHROPIC_MODELS: readonly unknown[] = ['sonnet'];
+const FUNNEL_PORTS: readonly unknown[] = [8443, 10000];
+
+/**
+ * Reglas que cruzan varios campos (vías de IA y modo).
+ * Leen el YAML sin tipar para informarse junto con los errores de esquema.
+ */
+export function checkRules(raw: unknown): Finding[] {
+  const findings: Finding[] = [];
+  const at = (path: string) => valueAt(raw, path.split('.'));
+  const add = (path: string, message: string) => findings.push({ path, message });
+  const badPort = (path: string, reason: string) =>
+    add(path, `puerto inválido en ${path}: ${reason}`);
+  const mode = at('installation.mode');
+
+  const providers = at('providers');
+  if (typeof providers === 'object' && providers !== null) {
+    for (const name of Object.keys(providers)) {
+      if (valueAt(providers, [name, 'enabled']) === true) {
+        add(
+          formatPath(['providers', name, 'enabled']),
+          `la vía de IA ${safeText(name)} no puede habilitarse: no hay verificación aprobada (docs/PLAN.md §6.1.1)`,
+        );
+      }
+    }
+  }
+
+  const model = at('providers.anthropic.model');
+  if (typeof model === 'string' && !ALLOWED_ANTHROPIC_MODELS.includes(model)) {
+    add('providers.anthropic.model', `modelo no permitido: ${safeText(model)}`);
+  }
+
+  if (mode === 'demo') {
+    const real: [string, boolean][] = [
+      ['calendar.backend', at('calendar.backend') === 'google'],
+      ['github.enabled', at('github.enabled') === true],
+      ['alexa.skillId', at('alexa.skillId') !== ZERO_SKILL_ID],
+    ];
+    for (const [path, isReal] of real) {
+      if (isReal) add(path, `el modo demo no admite integraciones reales: ${path}`);
+    }
+  }
+
+  const faults = at('testing.faultInjection');
+  if (mode !== 'demo' && Array.isArray(faults) && faults.length > 0) {
+    add('testing.faultInjection', 'la inyección de fallos solo se admite en el modo demo');
+  }
+
+  if (mode === 'cloud') add('installation.mode', 'el modo nube se habilita en PR-15');
+
+  if (at('alexa.ingress') === 'bridge' && mode !== 'local') {
+    add('alexa.ingress', 'valor inválido en alexa.ingress: bridge exige el modo local');
+  }
+
+  if (mode === 'local') {
+    for (const path of ['remote.inboxPort', 'remote.gatewayPort']) {
+      const port = at(path);
+      if (typeof port === 'number' && (port < 1024 || port > 65535)) {
+        badPort(path, 'debe estar entre 1024 y 65535');
+      }
+    }
+    const inbox = at('remote.inboxPort');
+    if (typeof inbox === 'number' && inbox === at('remote.gatewayPort')) {
+      badPort('remote.gatewayPort', 'no puede repetir inboxPort');
+    }
+    const funnel = at('remote.funnelPort');
+    if (typeof funnel === 'number' && !FUNNEL_PORTS.includes(funnel)) {
+      badPort('remote.funnelPort', 'debe ser 8443 o 10000');
+    }
+  }
+
+  return findings;
 }
