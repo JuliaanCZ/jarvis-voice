@@ -1,6 +1,7 @@
 /** Batería de contrato: todo almacenamiento debe pasarla. */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import type { Action } from '../src/outbox/action.js';
 import type { Capture } from '../src/calendar/capture.js';
 import type { EventPayload } from '../src/calendar/event.js';
 import type { Approval, Proposal } from '../src/calendar/proposal.js';
@@ -85,6 +86,27 @@ export const sampleProposal = (id: string, owner = 'p-1', now = 1000): Proposal 
   payloadHash: `hash-${id}`,
   dedupeKey: `dedupe-${id}`,
   destination: 'Jarvis Pruebas',
+  createdAt: now,
+  updatedAt: now,
+});
+
+export const sampleAction = (
+  id: string,
+  proposalId: string,
+  owner = 'p-1',
+  now = 1000,
+): Action => ({
+  id,
+  owner,
+  type: 'calendar.create',
+  proposalId,
+  approvalId: `v-${proposalId}`,
+  eventId: `jv${proposalId.replace(/\W/g, '')}`,
+  status: 'pendiente',
+  attempts: 0,
+  epoch: null,
+  errorCode: null,
+  retryAt: null,
   createdAt: now,
   updatedAt: now,
 });
@@ -402,6 +424,77 @@ export function describeStoreContract(name: string, open: () => Promise<Store>):
       expect(await run((tx) => tx.deleteApprovalsBefore(1000))).toBe(0);
       expect(await run((tx) => tx.deleteApprovalsBefore(1001))).toBe(1);
       expect(await run((tx) => tx.listApprovals().length)).toBe(0);
+    });
+
+    it('guarda acciones, las actualiza y las lista en orden de creación', async () => {
+      await run((tx) => {
+        tx.insertProposal(sampleProposal('r-1'));
+        tx.insertProposal(sampleProposal('r-2'));
+        tx.insertProposal(sampleProposal('r-3', 'p-2'));
+      });
+      const first = sampleAction('x-2', 'r-1');
+      await run((tx) => {
+        tx.insertAction(first);
+        tx.insertAction(sampleAction('x-1', 'r-2'));
+        tx.insertAction(sampleAction('x-3', 'r-3', 'p-2'));
+      });
+      expect(await run((tx) => tx.getAction('x-2'))).toEqual(first);
+      expect(await run((tx) => tx.getActionByProposal('r-2')?.id)).toBe('x-1');
+      expect(await run((tx) => tx.getActionByProposal('r-9'))).toBeUndefined();
+      expect(await run<string[]>((tx) => tx.listActions('p-1').map((a) => a.id))).toEqual([
+        'x-2',
+        'x-1',
+      ]);
+      expect(await run((tx) => tx.listActions().length)).toBe(3);
+
+      const next: Action = {
+        ...first,
+        approvalId: 'v-nuevo',
+        status: 'incierta',
+        attempts: 2,
+        epoch: 'e-1',
+        errorCode: 'tiempo_agotado',
+        retryAt: 5000,
+        updatedAt: 2000,
+      };
+      await run((tx) => tx.updateAction(next));
+      expect(await run((tx) => tx.getAction('x-2'))).toEqual(next);
+      await expect(run((tx) => tx.updateAction(sampleAction('x-9', 'r-1')))).rejects.toThrow(
+        StoreConflictError,
+      );
+    });
+
+    it('una propuesta y un identificador de evento solo tienen una acción', async () => {
+      await run((tx) => {
+        tx.insertProposal(sampleProposal('r-1'));
+        tx.insertProposal(sampleProposal('r-2'));
+        tx.insertAction(sampleAction('x-1', 'r-1'));
+      });
+      await expect(run((tx) => tx.insertAction(sampleAction('x-1', 'r-2')))).rejects.toThrow(
+        StoreConflictError,
+      );
+      await expect(run((tx) => tx.insertAction(sampleAction('x-2', 'r-1')))).rejects.toThrow(
+        StoreConflictError,
+      );
+      const sameEvent = {
+        ...sampleAction('x-3', 'r-2'),
+        eventId: sampleAction('x', 'r-1').eventId,
+      };
+      await expect(run((tx) => tx.insertAction(sameEvent))).rejects.toThrow(StoreConflictError);
+      await expect(run((tx) => tx.insertAction(sampleAction('x-4', 'r-9')))).rejects.toThrow(
+        StoreConflictError,
+      );
+      expect(await run((tx) => tx.listActions().length)).toBe(1);
+    });
+
+    it('la purga de aprobaciones no toca las acciones', async () => {
+      await run((tx) => {
+        tx.insertProposal(sampleProposal('r-1'));
+        tx.insertApproval(sampleApproval('v-r-1', 'r-1'));
+        tx.insertAction(sampleAction('x-1', 'r-1'));
+      });
+      expect(await run((tx) => tx.deleteApprovalsBefore(10 ** 9))).toBe(1);
+      expect(await run((tx) => tx.getAction('x-1')?.approvalId)).toBe('v-r-1');
     });
 
     it('la auditoría guarda el identificador de una propuesta solo cuando lo hay', async () => {

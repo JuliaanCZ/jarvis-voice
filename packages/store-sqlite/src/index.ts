@@ -7,6 +7,7 @@ import {
   draftContent,
   parsePayload,
   StoreConflictError,
+  type Action,
   type Approval,
   type AuditEntry,
   type Authorization,
@@ -22,7 +23,7 @@ import {
 import { deriveKeys, type KeyProvider, type Keys } from '@jarvis/security';
 
 /** Cada migración sube `user_version` en uno; la lista no se reordena ni se edita. */
-const MIGRATIONS = ['0001_init.sql', '0002_captura.sql'] as const;
+const MIGRATIONS = ['0001_init.sql', '0002_captura.sql', '0003_acciones.sql'] as const;
 const SCHEMA_VERSION = MIGRATIONS.length;
 const KEY_CHECK = 'jarvis';
 const SQLITE_CONSTRAINT = 19;
@@ -231,6 +232,22 @@ function transactionOn(
       updatedAt: number(row['updated_at']),
     };
   };
+
+  const toAction = (row: Row): Action => ({
+    id: text(row['id']),
+    owner: text(row['principal_id']),
+    type: row['type'] as Action['type'],
+    proposalId: text(row['proposal_id']),
+    approvalId: text(row['approval_id']),
+    eventId: text(row['event_id']),
+    status: row['status'] as Action['status'],
+    attempts: number(row['attempts']),
+    epoch: nullable<string>(row['epoch']),
+    errorCode: nullable<string>(row['error_code']),
+    retryAt: nullable<number>(row['retry_at']),
+    createdAt: number(row['created_at']),
+    updatedAt: number(row['updated_at']),
+  });
 
   const toApproval = (row: Row): Approval => ({
     id: text(row['id']),
@@ -452,6 +469,66 @@ function transactionOn(
         p.id,
       );
       if (changed === 0) throw new StoreConflictError('propuesta inexistente');
+    },
+
+    getAction(id) {
+      const row = get(
+        'SELECT * FROM actions WHERE installation_id = ? AND id = ?',
+        installationId,
+        id,
+      );
+      return row && toAction(row);
+    },
+    getActionByProposal(proposalId) {
+      const row = get(
+        'SELECT * FROM actions WHERE installation_id = ? AND proposal_id = ?',
+        installationId,
+        proposalId,
+      );
+      return row && toAction(row);
+    },
+    listActions(owner) {
+      return all(
+        `SELECT * FROM actions WHERE installation_id = ? AND principal_id = coalesce(?, principal_id)
+         ORDER BY rowid`,
+        installationId,
+        owner ?? null,
+      ).map(toAction);
+    },
+    insertAction(a) {
+      run(
+        'INSERT INTO actions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        installationId,
+        a.id,
+        a.owner,
+        a.type,
+        a.proposalId,
+        a.approvalId,
+        a.eventId,
+        a.status,
+        a.attempts,
+        a.epoch,
+        a.errorCode,
+        a.retryAt,
+        a.createdAt,
+        a.updatedAt,
+      );
+    },
+    updateAction(a) {
+      const changed = run(
+        `UPDATE actions SET approval_id = ?, status = ?, attempts = ?, epoch = ?, error_code = ?,
+           retry_at = ?, updated_at = ? WHERE installation_id = ? AND id = ?`,
+        a.approvalId,
+        a.status,
+        a.attempts,
+        a.epoch,
+        a.errorCode,
+        a.retryAt,
+        a.updatedAt,
+        installationId,
+        a.id,
+      );
+      if (changed === 0) throw new StoreConflictError('acción inexistente');
     },
 
     getApproval(id) {

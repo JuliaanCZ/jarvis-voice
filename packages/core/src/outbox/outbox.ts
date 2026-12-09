@@ -1,0 +1,260 @@
+/**
+ * Ejecución idempotente de las acciones de calendario (plan §5.4).
+ *
+ * El orden importa: la aprobación se comprueba y se consume en la misma transacción que marca la
+ * acción `en_vuelo`; la llamada al calendario ocurre fuera de ella; el resultado se registra en
+ * otra. Una caída entre las dos últimas deja la acción `en_vuelo` y la reconciliación (commit
+ * siguiente) la resuelve consultando el calendario, nunca repitiendo a ciegas.
+ */
+import {
+  CalendarConflictError,
+  CalendarNetworkError,
+  CalendarTimeoutError,
+  isProposalEvent,
+  toCalendarEvent,
+  type CalendarEvent,
+  type CalendarPort,
+} from '../calendar/port.js';
+import type { Approval, Proposal } from '../calendar/proposal.js';
+import { puedeEjecutar } from '../runtime/authorization.js';
+import type { Runtime, CoreDependencies } from '../runtime/runtime.js';
+import type { AuditEvent, StoreTransaction } from '../store/port.js';
+import { backoff, MAX_ATTEMPTS, type Action, type ActionStatus } from './action.js';
+
+export interface OutboxOptions {
+  /** Recordatorios de una entrega, en minutos antes (la configuración trae 1440 y 120). */
+  deliveryReminders?: readonly number[];
+  maxAttempts?: number;
+}
+
+export const DEFAULT_REMINDERS = [1440, 120] as const;
+
+const AUDIT_FOR: Partial<Record<ActionStatus, AuditEvent>> = {
+  en_vuelo: 'accion_enviada',
+  incierta: 'accion_incierta',
+  hecha: 'accion_hecha',
+  requiere_aprobacion: 'accion_requiere_aprobacion',
+  cancelada_por_usuario: 'accion_cancelada_por_usuario',
+  fallida: 'accion_fallida',
+};
+
+/** Lo que el calendario dice de un evento que debería existir. */
+export type Lookup =
+  | { kind: 'hecha' }
+  | { kind: 'cancelada' }
+  | { kind: 'ausente' }
+  | { kind: 'conflicto' }
+  | { kind: 'incierto' };
+
+export class Outbox {
+  readonly #maxAttempts: number;
+
+  constructor(
+    private readonly deps: CoreDependencies,
+    private readonly runtime: Runtime,
+    private readonly calendar: CalendarPort,
+    private readonly options: OutboxOptions = {},
+  ) {
+    this.#maxAttempts = options.maxAttempts ?? MAX_ATTEMPTS;
+  }
+
+  /**
+   * Procesa las acciones a las que les toca, cada una como mucho una vez por llamada, de la más
+   * antigua a la más reciente. Devuelve cuántas llegaron a hablar con el calendario.
+   */
+  async procesar(): Promise<number> {
+    await this.runtime.tick();
+    const ids = await this.deps.store.transaction((tx) =>
+      tx
+        .listActions()
+        .filter((action) => this.#due(action, this.deps.clock.now()))
+        .map((action) => action.id),
+    );
+    let contacted = 0;
+    for (const id of ids) if (await this.#attempt(id)) contacted += 1;
+    return contacted;
+  }
+
+  #due(action: Action, now: number): boolean {
+    if (action.status === 'pendiente') return true;
+    return action.status === 'incierta' && action.retryAt !== null && action.retryAt <= now;
+  }
+
+  /** Un intento completo. `true` si se llamó al calendario. */
+  async #attempt(actionId: string): Promise<boolean> {
+    const claim = await this.#claim(actionId);
+    if (!claim) return false;
+
+    // Una suspensión entre la toma y el envío cambia la época: no se envía nada.
+    await this.runtime.observarReloj();
+    const stillHere = await this.deps.store.transaction(
+      (tx) => tx.currentEpoch()!.id === claim.epoch,
+    );
+    if (!stillHere) {
+      await this.#settle(actionId, 'requiere_aprobacion', 'cambio_de_epoca');
+      return false;
+    }
+
+    if (claim.retry) {
+      // Tras un fallo incierto se mira primero el calendario: puede que ya esté.
+      const found = await this.lookup(claim.action, claim.proposal);
+      if (found.kind !== 'ausente') return this.#afterLookup(claim.action, found);
+    }
+    if (!claim.proposal.payload) {
+      await this.#settle(actionId, 'fallida', 'sin_contenido');
+      return false;
+    }
+
+    const event = toCalendarEvent(claim.proposal.destination, claim.proposal.payload, {
+      eventId: claim.action.eventId,
+      proposalId: claim.proposal.id,
+      payloadHash: claim.proposal.payloadHash,
+      dedupe: claim.proposal.dedupeKey,
+      deliveryReminders: this.options.deliveryReminders ?? DEFAULT_REMINDERS,
+    });
+    try {
+      await this.calendar.insert(claim.proposal.destination, event);
+    } catch (error) {
+      await this.#failed(claim.action, error);
+      return true;
+    }
+    this.runtime.exitoDeRed();
+    await this.#settle(actionId, 'hecha', null);
+    return true;
+  }
+
+  /**
+   * Reclama la acción: comprueba la aprobación y la consume en la misma transacción que la marca
+   * `en_vuelo`. En un reintento la aprobación ya está consumida por esta misma acción: se exige
+   * que siga vigente y en la misma época, y que no se hayan agotado los intentos.
+   */
+  async #claim(actionId: string) {
+    const { store, clock } = this.deps;
+    return store.transaction((tx) => {
+      const action = tx.getAction(actionId);
+      const now = clock.now();
+      if (!action || !this.#due(action, now)) return null;
+      const approval = tx.getApproval(action.approvalId);
+      const proposal = tx.getProposal(action.proposalId);
+      const retry = action.status === 'incierta';
+      const epoch = tx.currentEpoch()!.id;
+
+      const grant = retry && approval ? { ...approval, consumedAt: null } : approval;
+      const decision = puedeEjecutar(grant, { epoch, now });
+      if (!approval || !proposal || !decision.ok || action.attempts >= this.#maxAttempts) {
+        // Sin una autorización vigente nada se escribe; solo queda por verificar si un intento
+        // anterior llegó a hacerlo (lo hace la reconciliación).
+        const code = !decision.ok ? decision.reason : 'reintentos_agotados';
+        this.#move(tx, action, retry ? 'incierta' : 'requiere_aprobacion', code, null);
+        return null;
+      }
+      if (!retry) tx.updateApproval({ ...approval, consumedAt: now });
+      const claimed = this.#move(tx, action, 'en_vuelo', null, null, {
+        attempts: action.attempts + 1,
+        epoch,
+      });
+      return { action: claimed, proposal, approval: approval as Approval, retry, epoch };
+    });
+  }
+
+  async #failed(action: Action, error: unknown): Promise<void> {
+    if (error instanceof CalendarConflictError) {
+      // Ya existe el identificador: puede ser el evento de un intento anterior.
+      const found = await this.lookup(action, await this.#proposal(action));
+      await this.#afterLookup(action, found.kind === 'ausente' ? { kind: 'conflicto' } : found);
+      return;
+    }
+    if (error instanceof CalendarNetworkError) await this.runtime.falloDeRed();
+    const code =
+      error instanceof CalendarNetworkError
+        ? 'sin_red'
+        : error instanceof CalendarTimeoutError
+          ? 'tiempo_agotado'
+          : 'error_desconocido';
+    await this.deps.store.transaction((tx) => {
+      const current = tx.getAction(action.id)!;
+      const retryAt = this.deps.clock.now() + backoff(current.attempts);
+      this.#move(tx, current, 'incierta', code, retryAt);
+    });
+  }
+
+  async #proposal(action: Action): Promise<Proposal> {
+    return this.deps.store.transaction((tx) => tx.getProposal(action.proposalId)!);
+  }
+
+  /** Consulta el calendario por el identificador de la acción. */
+  async lookup(action: Action, proposal: Proposal): Promise<Lookup> {
+    let event: CalendarEvent | null;
+    try {
+      event = await this.calendar.get(proposal.destination, action.eventId);
+    } catch (error) {
+      if (error instanceof CalendarNetworkError) await this.runtime.falloDeRed();
+      return { kind: 'incierto' };
+    }
+    this.runtime.exitoDeRed();
+    if (!event) return { kind: 'ausente' };
+    if (event.status === 'cancelled') return { kind: 'cancelada' };
+    return isProposalEvent(event, proposal.payloadHash) ? { kind: 'hecha' } : { kind: 'conflicto' };
+  }
+
+  async #afterLookup(
+    action: Action,
+    found: Exclude<Lookup, { kind: 'ausente' }>,
+  ): Promise<boolean> {
+    switch (found.kind) {
+      case 'hecha':
+        await this.#settle(action.id, 'hecha', null);
+        return true;
+      case 'cancelada':
+        await this.#settle(action.id, 'cancelada_por_usuario', null);
+        return true;
+      case 'conflicto':
+        await this.#settle(action.id, 'fallida', 'id_en_uso');
+        return true;
+      case 'incierto':
+        await this.deps.store.transaction((tx) => {
+          const current = tx.getAction(action.id)!;
+          this.#move(
+            tx,
+            current,
+            'incierta',
+            'sin_red',
+            this.deps.clock.now() + backoff(current.attempts),
+          );
+        });
+        return true;
+    }
+  }
+
+  async #settle(actionId: string, status: ActionStatus, code: string | null): Promise<void> {
+    await this.deps.store.transaction((tx) => {
+      this.#move(tx, tx.getAction(actionId)!, status, code, null);
+    });
+  }
+
+  /** Cambia el estado de una acción y lo deja en la auditoría, sin más datos que su propuesta. */
+  #move(
+    tx: StoreTransaction,
+    action: Action,
+    status: ActionStatus,
+    code: string | null,
+    retryAt: number | null,
+    extra: Partial<Action> = {},
+  ): Action {
+    const now = this.deps.clock.now();
+    const next: Action = {
+      ...action,
+      ...extra,
+      status,
+      errorCode: code,
+      retryAt,
+      updatedAt: now,
+    };
+    tx.updateAction(next);
+    const event = AUDIT_FOR[status];
+    if (event && (status !== action.status || code !== action.errorCode)) {
+      tx.audit({ at: now, event, draftId: null, jobId: null, proposalId: action.proposalId, code });
+    }
+    return next;
+  }
+}

@@ -10,6 +10,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { describePurgeContract } from '../../core/test/purge-contract.js';
 import {
   describeStoreContract,
+  sampleAction,
   sampleApproval,
   sampleCapture,
   sampleDraft,
@@ -247,12 +248,45 @@ describe('sqlite: captura guiada, propuestas y migración', () => {
     await store.close();
 
     const after = new DatabaseSync(file);
-    expect(after.prepare('PRAGMA user_version').get()?.['user_version']).toBe(2);
+    expect(after.prepare('PRAGMA user_version').get()?.['user_version']).toBe(3);
     after.close();
     // Y se puede volver a abrir sin repetir la migración.
     const again = await openSqliteStore({ file, installationId, keyProvider });
     expect(await again.transaction((tx) => tx.getApproval('v-1')?.proposalId)).toBe('r-1');
     expect(await again.transaction((tx) => tx.getDraft('b-1'))).toEqual(draft);
     await again.close();
+  });
+
+  it('una base de la versión 2 conserva capturas, propuestas y aprobaciones y estrena las acciones', async () => {
+    const directory = newDirectory();
+    const file = join(directory, 'jarvis.db');
+    const keyProvider = await newKey();
+    const old = await openSqliteStore({ file, installationId, keyProvider, maxSchemaVersion: 2 });
+    const capture = sampleCapture('c-1');
+    capture.items[0]!.title = `${canary} de la versión 2`;
+    await old.transaction((tx) => {
+      tx.ensurePrincipal('hash-1', 'p-1', 1);
+      tx.saveCapture(capture);
+      tx.insertProposal(sampleProposal('r-1'));
+      tx.insertApproval(sampleApproval('v-1', 'r-1'));
+    });
+    await old.close();
+    const before = new DatabaseSync(file);
+    expect(before.prepare('PRAGMA user_version').get()?.['user_version']).toBe(2);
+    expect(
+      before.prepare("SELECT name FROM sqlite_master WHERE name = 'actions'").get(),
+    ).toBeUndefined();
+    before.close();
+
+    const store = await openSqliteStore({ file, installationId, keyProvider });
+    expect(await store.transaction((tx) => tx.getCapture('c-1'))).toEqual(capture);
+    expect(await store.transaction((tx) => tx.getProposal('r-1'))).toEqual(sampleProposal('r-1'));
+    expect(await store.transaction((tx) => tx.getApproval('v-1')?.proposalId)).toBe('r-1');
+    await store.transaction((tx) => tx.insertAction(sampleAction('x-1', 'r-1')));
+    expect(await store.transaction((tx) => tx.getAction('x-1')?.status)).toBe('pendiente');
+    await store.close();
+    const after = new DatabaseSync(file);
+    expect(after.prepare('PRAGMA user_version').get()?.['user_version']).toBe(3);
+    after.close();
   });
 });

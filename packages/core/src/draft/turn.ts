@@ -29,6 +29,7 @@ import {
   type ReadingDenial,
 } from '../calendar/index.js';
 import type { AuditEvent, StoreTransaction } from '../store/port.js';
+import { eventId } from '../outbox/ids.js';
 import { AI_AUTHORIZATION_TTL_MS } from '../runtime/authorization.js';
 import type { CoreDependencies, Runtime } from '../runtime/runtime.js';
 import { ask, currentPrompt, isLate, type TurnContext } from './confirm.js';
@@ -548,8 +549,9 @@ class Turn {
           updatedAt: now,
         });
       }
+      const approvalId = this.deps.newId('v');
       this.tx.insertApproval({
-        id: this.deps.newId('v'),
+        id: approvalId,
         owner: this.owner,
         proposalId,
         payloadHash: hash,
@@ -561,6 +563,7 @@ class Turn {
         expiresAt: now + READING_TTL_MS,
         consumedAt: null,
       });
+      this.#enqueue(proposalId, approvalId, now);
       this.#audit('propuesta_aprobada', null, null, undefined, proposalId);
       effects.push({ tipo: 'evento_aprobado', propuesta: proposalId, reaprobado: !!item.fixed });
     }
@@ -577,6 +580,47 @@ class Turn {
       replies.saved(ready.length),
     );
     return { ...out, efectos: [...effects, ...out.efectos] };
+  }
+
+  /**
+   * Registra la acción pendiente en la misma transacción que consume la lectura y crea la
+   * aprobación. Una propuesta tiene una sola acción: una reaprobación la reutiliza (y su
+   * identificador de evento) en lugar de crear otra.
+   */
+  #enqueue(proposalId: string, approvalId: string, now: number): void {
+    const existing = this.tx.getActionByProposal(proposalId);
+    if (existing) {
+      // Solo una acción que espera otra aprobación puede volver a la cola.
+      if (existing.status === 'requiere_aprobacion') {
+        this.tx.updateAction({
+          ...existing,
+          approvalId,
+          status: 'pendiente',
+          attempts: 0,
+          errorCode: null,
+          retryAt: null,
+          updatedAt: now,
+        });
+        this.#audit('accion_encolada', null, null, 'reaprobada', proposalId);
+      }
+      return;
+    }
+    this.tx.insertAction({
+      id: this.deps.newId('x'),
+      owner: this.owner,
+      type: 'calendar.create',
+      proposalId,
+      approvalId,
+      eventId: eventId(this.deps.fingerprint, proposalId),
+      status: 'pendiente',
+      attempts: 0,
+      epoch: null,
+      errorCode: null,
+      retryAt: null,
+      createdAt: now,
+      updatedAt: now,
+    });
+    this.#audit('accion_encolada', null, null, undefined, proposalId);
   }
 
   /** Repetir «sí, guárdalo» justo después de guardar no hace nada más. */

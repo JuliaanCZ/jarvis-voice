@@ -117,6 +117,7 @@ export async function harness(settings: { store?: Store; options?: Partial<TurnO
     captures: () => store.transaction((tx) => tx.listCaptures()),
     proposals: () => store.transaction((tx) => tx.listProposals()),
     approvals: () => store.transaction((tx) => tx.listApprovals()),
+    actions: () => store.transaction((tx) => tx.listActions()),
     drafts: () => store.transaction((tx) => tx.listDrafts()),
     audit: () => store.transaction((tx) => tx.listAudit()),
     statuses: async () => (await store.transaction((tx) => tx.listJobs())).map((j) => j.status),

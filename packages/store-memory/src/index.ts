@@ -2,6 +2,7 @@
 import {
   assertSynchronous,
   StoreConflictError,
+  type Action,
   type Approval,
   type AuditEntry,
   type Authorization,
@@ -21,6 +22,7 @@ interface State {
   captures: Map<string, Capture>;
   proposals: Map<string, Proposal>;
   approvals: Map<string, Approval>;
+  actions: Map<string, Action>;
   authorizations: Authorization[];
   epochs: Epoch[];
   seen: Map<string, number>;
@@ -34,6 +36,7 @@ const emptyState = (): State => ({
   captures: new Map(),
   proposals: new Map(),
   approvals: new Map(),
+  actions: new Map(),
   authorizations: [],
   epochs: [],
   seen: new Map(),
@@ -157,6 +160,29 @@ function transactionOn(state: State): StoreTransaction {
       const gone = [...state.approvals.values()].filter((a) => a.authorizedAt < time);
       for (const approval of gone) state.approvals.delete(approval.id);
       return gone.length;
+    },
+
+    getAction: (id) => copy(state.actions.get(id)),
+    getActionByProposal: (proposalId) =>
+      copy([...state.actions.values()].find((a) => a.proposalId === proposalId)),
+    listActions: (owner) =>
+      copy([...state.actions.values()].filter((a) => owner === undefined || a.owner === owner)),
+    insertAction(action) {
+      const all = [...state.actions.values()];
+      if (
+        state.actions.has(action.id) ||
+        all.some((a) => a.proposalId === action.proposalId || a.eventId === action.eventId)
+      ) {
+        throw new StoreConflictError('acción repetida');
+      }
+      if (!state.proposals.has(action.proposalId)) {
+        throw new StoreConflictError('acción de una propuesta inexistente');
+      }
+      state.actions.set(action.id, copy(action));
+    },
+    updateAction(action) {
+      if (!state.actions.has(action.id)) throw new StoreConflictError('acción inexistente');
+      state.actions.set(action.id, copy(action));
     },
 
     insertAuthorization(authorization) {

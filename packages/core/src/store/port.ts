@@ -1,6 +1,7 @@
 /** Puerto de almacenamiento. Cada instancia pertenece a una sola instalación. */
 import type { Capture } from '../calendar/capture.js';
 import type { Approval, Proposal } from '../calendar/proposal.js';
+import type { Action } from '../outbox/action.js';
 import type { Draft } from '../draft/draft.js';
 import type { Job } from '../draft/job.js';
 import type { Authorization } from '../runtime/authorization.js';
@@ -25,7 +26,14 @@ export type AuditEvent =
   | 'captura_descartada'
   | 'confirmacion_rechazada'
   | 'propuesta_aprobada'
-  | 'duplicado_detectado';
+  | 'duplicado_detectado'
+  | 'accion_encolada'
+  | 'accion_enviada'
+  | 'accion_incierta'
+  | 'accion_hecha'
+  | 'accion_requiere_aprobacion'
+  | 'accion_cancelada_por_usuario'
+  | 'accion_fallida';
 
 /** Solo metadatos (§8.7): no hay ningún campo donde quepa texto dictado o una clave. */
 export interface AuditEntry {
@@ -84,6 +92,14 @@ export interface StoreTransaction {
   insertApproval(approval: Approval): void;
   updateApproval(approval: Approval): void;
   deleteApprovalsBefore(time: number): number;
+
+  getAction(id: string): Action | undefined;
+  getActionByProposal(proposalId: string): Action | undefined;
+  /** En orden de creación. */
+  listActions(owner?: string): Action[];
+  /** Rechaza un identificador, una propuesta o un identificador de evento repetidos. */
+  insertAction(action: Action): void;
+  updateAction(action: Action): void;
 
   insertAuthorization(authorization: Authorization): void;
   updateAuthorization(authorization: Authorization): void;

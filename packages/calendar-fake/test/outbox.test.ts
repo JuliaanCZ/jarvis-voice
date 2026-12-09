@@ -1,0 +1,319 @@
+/** La cola de acciones contra el calendario simulado, con núcleo y almacenamiento reales. */
+import { describe, expect, it } from 'vitest';
+
+import { toCalendarEvent } from '../../core/src/calendar/port.js';
+import { base32hex, EVENT_ID_PATTERN, eventId } from '../../core/src/outbox/ids.js';
+import { Outbox } from '../../core/src/outbox/outbox.js';
+import type { Runtime } from '../../core/src/runtime/runtime.js';
+import { harness, type Harness } from '../../core/test/harness.js';
+import { FakeCalendar } from '../src/index.js';
+
+const DEMO = [
+  'agrega una entrega',
+  'informe mensual',
+  'el próximo martes a las 8',
+  'el 22',
+  'de la noche',
+  'sí, guárdalo',
+] as const;
+const CALENDAR = 'Jarvis Pruebas';
+
+/** El calendario con un contador de llamadas, para probar que algo NO se llama. */
+function spied(calendar: FakeCalendar) {
+  const calls = { insert: 0, get: 0 };
+  const proxy = {
+    backend: 'fake' as const,
+    insert: (...args: Parameters<FakeCalendar['insert']>) => {
+      calls.insert += 1;
+      return calendar.insert(...args);
+    },
+    get: (...args: Parameters<FakeCalendar['get']>) => {
+      calls.get += 1;
+      return calendar.get(...args);
+    },
+    findByDedupe: (...args: Parameters<FakeCalendar['findByDedupe']>) =>
+      calendar.findByDedupe(...args),
+    list: (...args: Parameters<FakeCalendar['list']>) => calendar.list(...args),
+  };
+  return { proxy, calls };
+}
+
+async function setup(prepare?: (calendar: FakeCalendar) => void) {
+  const h = await harness();
+  const calendar = new FakeCalendar();
+  prepare?.(calendar);
+  const { proxy, calls } = spied(calendar);
+  const outbox = () => new Outbox(h.deps, h.runtime, proxy);
+  await h.dialogue(...DEMO);
+  const status = async () => (await h.actions())[0]!;
+  return { h, calendar, calls, outbox, status };
+}
+
+describe('identificadores de evento', () => {
+  it('base32hex coincide con los vectores de RFC 4648 (en minúsculas y sin relleno)', () => {
+    const encode = (text: string) => base32hex(new TextEncoder().encode(text));
+    expect(encode('')).toBe('');
+    expect(encode('f')).toBe('co');
+    expect(encode('fo')).toBe('cpng');
+    expect(encode('foo')).toBe('cpnmu');
+    expect(encode('foob')).toBe('cpnmuog');
+    expect(encode('fooba')).toBe('cpnmuoj1');
+    expect(encode('foobar')).toBe('cpnmuoj1e8');
+  });
+
+  it('dependen solo de la propuesta y de la clave de la instalación', async () => {
+    const a = (await harness()).deps.fingerprint;
+    const b = (await harness()).deps.fingerprint;
+    const id = eventId(a, 'r-1');
+    expect(id).toMatch(EVENT_ID_PATTERN);
+    expect(id).toHaveLength(34);
+    expect(eventId(a, 'r-1')).toBe(id);
+    expect(eventId(a, 'r-2')).not.toBe(id);
+    // Otra instalación (otra clave) no puede calcular ni adivinar este identificador.
+    expect(eventId(b, 'r-1')).not.toBe(id);
+  });
+});
+
+describe('«sí, guárdalo» deja una acción pendiente', () => {
+  it('en la misma transacción que consume la lectura, y una sola aunque se repita', async () => {
+    const { h } = await setup();
+    await h.say('sí, guárdalo');
+    const [proposal] = await h.proposals();
+    const actions = await h.actions();
+    expect(actions).toHaveLength(1);
+    expect(actions[0]).toMatchObject({
+      proposalId: proposal!.id,
+      status: 'pendiente',
+      attempts: 0,
+      type: 'calendar.create',
+      eventId: eventId(h.deps.fingerprint, proposal!.id),
+    });
+    expect(actions[0]!.approvalId).toBe((await h.approvals())[0]!.id);
+    expect((await h.audit()).map((e) => e.event)).toContain('accion_encolada');
+  });
+
+  it('no escribe nada en el calendario hasta que la cola trabaja', async () => {
+    const { calendar, calls } = await setup();
+    expect(calendar.all()).toEqual([]);
+    expect(calls).toEqual({ insert: 0, get: 0 });
+  });
+});
+
+describe('ejecución idempotente', () => {
+  it('crea el evento una sola vez, con el ID de la propuesta, y consume la aprobación', async () => {
+    const { h, calendar, calls, outbox, status } = await setup();
+    expect(await outbox().procesar()).toBe(1);
+    const [event] = calendar.all();
+    const [proposal] = await h.proposals();
+    expect(event).toMatchObject({
+      id: eventId(h.deps.fingerprint, proposal!.id),
+      calendarId: CALENDAR,
+      summary: '[Entrega] informe mensual',
+      start: '2026-12-23T00:30:00.000Z',
+      status: 'confirmed',
+      properties: { jv_hash: proposal!.payloadHash, jv_dedupe: proposal!.dedupeKey },
+    });
+    expect(await status()).toMatchObject({ status: 'hecha', attempts: 1, errorCode: null });
+    expect((await h.approvals())[0]!.consumedAt).toEqual(expect.any(Number));
+
+    expect(await outbox().procesar()).toBe(0);
+    expect(calls.insert).toBe(1);
+    expect(calendar.all()).toHaveLength(1);
+  });
+
+  it('dos procesos a la vez crean un solo evento', async () => {
+    const { calendar, calls, outbox } = await setup();
+    await Promise.all([outbox().procesar(), outbox().procesar(), outbox().procesar()]);
+    expect(calls.insert).toBe(1);
+    expect(calendar.all()).toHaveLength(1);
+  });
+
+  it('la auditoría de la cola solo guarda la propuesta y un código', async () => {
+    const { h, outbox } = await setup();
+    await outbox().procesar();
+    const events = (await h.audit()).filter((e) => e.event.startsWith('accion_'));
+    expect(events.map((e) => e.event)).toEqual([
+      'accion_encolada',
+      'accion_enviada',
+      'accion_hecha',
+    ]);
+    expect(JSON.stringify(events)).not.toContain('informe');
+  });
+
+  it('un evento sin contenido (retirado por la purga) no se crea', async () => {
+    const { h, calendar, outbox, status } = await setup();
+    await h.store.transaction((tx) => {
+      const proposal = tx.listProposals()[0]!;
+      tx.updateProposal({ ...proposal, payload: null });
+    });
+    await outbox().procesar();
+    expect(await status()).toMatchObject({ status: 'fallida', errorCode: 'sin_contenido' });
+    expect(calendar.all()).toEqual([]);
+  });
+});
+
+describe('una autorización que no vale no escribe nada (SEC-RET-04)', () => {
+  it('con la aprobación vencida pide otra y no llama al calendario', async () => {
+    const { h, calendar, calls, outbox, status } = await setup();
+    await h.wait(5 * 60_000 + 1_000);
+    await outbox().procesar();
+    expect(await status()).toMatchObject({ status: 'requiere_aprobacion', errorCode: 'vencida' });
+    expect(calls).toEqual({ insert: 0, get: 0 });
+    expect(calendar.all()).toEqual([]);
+  });
+
+  it('tras un cambio de época (suspensión) no ejecuta la aprobación de antes', async () => {
+    const { h, calendar, calls, outbox, status } = await setup();
+    await h.jump(31_000);
+    await outbox().procesar();
+    expect(await status()).toMatchObject({
+      status: 'requiere_aprobacion',
+      errorCode: 'otra_epoca',
+    });
+    expect(calls).toEqual({ insert: 0, get: 0 });
+    expect(calendar.all()).toEqual([]);
+  });
+
+  it('tras reiniciar el proceso tampoco', async () => {
+    const { h, calendar, outbox, status } = await setup();
+    await h.restart();
+    await outbox().procesar();
+    expect(await status()).toMatchObject({
+      status: 'requiere_aprobacion',
+      errorCode: 'otra_epoca',
+    });
+    expect(calendar.all()).toEqual([]);
+  });
+
+  it('una suspensión entre el reclamo y el envío cancela el envío', async () => {
+    const { h, calendar, calls, status } = await setup();
+    const runtime = {
+      tick: () => h.runtime.tick(),
+      exitoDeRed: () => h.runtime.exitoDeRed(),
+      falloDeRed: () => h.runtime.falloDeRed(),
+      observarReloj: async () => {
+        h.clock.advance(31_000);
+        await h.runtime.tick();
+      },
+    } as unknown as Runtime;
+    const { proxy } = spied(calendar);
+    await new Outbox(h.deps, runtime, proxy).procesar();
+    expect(await status()).toMatchObject({
+      status: 'requiere_aprobacion',
+      errorCode: 'cambio_de_epoca',
+    });
+    expect(calls.insert).toBe(0);
+    expect(calendar.all()).toEqual([]);
+  });
+});
+
+describe('fallos inciertos (SEC-RET-01)', () => {
+  it('si el evento se creó y la respuesta se perdió, el reintento lo reconoce y no duplica', async () => {
+    const { h, calendar, outbox, status } = await setup((c) => c.inject('after_insert'));
+    await outbox().procesar();
+    expect(await status()).toMatchObject({
+      status: 'incierta',
+      errorCode: 'tiempo_agotado',
+      attempts: 1,
+      retryAt: h.clock.now() + 1_000,
+    });
+    expect(calendar.all()).toHaveLength(1);
+
+    // Antes de que pase la espera no se toca nada.
+    expect(await outbox().procesar()).toBe(0);
+    await h.wait(1_000);
+    expect(await outbox().procesar()).toBe(1);
+    expect(await status()).toMatchObject({ status: 'hecha', attempts: 2 });
+    expect(calendar.all()).toHaveLength(1);
+  });
+
+  it('si la solicitud se perdió, el reintento mira primero, no encuentra nada y lo crea con el mismo ID', async () => {
+    const { h, calendar, calls, outbox, status } = await setup((c) => c.inject('timeout'));
+    await outbox().procesar();
+    expect(calendar.all()).toEqual([]);
+    const id = (await status()).eventId;
+    await h.wait(1_000);
+    await outbox().procesar();
+    expect(calls.get).toBe(1);
+    expect(calendar.all().map((e) => e.id)).toEqual([id]);
+    expect(await status()).toMatchObject({ status: 'hecha', attempts: 2 });
+  });
+
+  it('la espera crece de forma exponencial', async () => {
+    const { h, calendar, outbox, status } = await setup((c) => c.inject('timeout', { count: 3 }));
+    const waits: number[] = [];
+    for (let i = 0; i < 3; i += 1) {
+      await outbox().procesar();
+      const action = await status();
+      waits.push(action.retryAt! - h.clock.now());
+      await h.wait(action.retryAt! - h.clock.now());
+    }
+    expect(waits).toEqual([1_000, 2_000, 4_000]);
+    expect(calendar.all()).toEqual([]);
+  });
+
+  it('sin red no se inventa nada: queda incierta y sin eventos', async () => {
+    const { calendar, calls, outbox, status } = await setup((c) => c.inject('network_down'));
+    await outbox().procesar();
+    expect(await status()).toMatchObject({ status: 'incierta', errorCode: 'sin_red' });
+    expect(calendar.all()).toEqual([]);
+    expect(calls.insert).toBe(1);
+  });
+
+  it('con la red caída varios intentos no pasan de tres ni salen de la época', async () => {
+    const { h, calendar, calls, outbox, status } = await setup((c) => c.inject('network_down'));
+    for (let i = 0; i < 6; i += 1) {
+      await outbox().procesar();
+      await h.wait(5_000);
+    }
+    expect(calls.insert).toBeLessThanOrEqual(3);
+    expect(calendar.all()).toEqual([]);
+    expect(['incierta', 'requiere_aprobacion']).toContain((await status()).status);
+  });
+});
+
+describe('identificador ya usado (SEC-RET-07)', () => {
+  const preload = (hash?: string) => async (h: Harness, calendar: FakeCalendar) => {
+    const [proposal] = await h.proposals();
+    const action = (await h.actions())[0]!;
+    await calendar.insert(
+      CALENDAR,
+      toCalendarEvent(CALENDAR, proposal!.payload!, {
+        eventId: action.eventId,
+        proposalId: proposal!.id,
+        payloadHash: hash ?? proposal!.payloadHash,
+        dedupe: proposal!.dedupeKey,
+        deliveryReminders: [1440, 120],
+      }),
+    );
+    return action;
+  };
+
+  it('si el evento ya existe con el mismo contenido, queda hecha sin duplicar', async () => {
+    const { h, calendar, outbox, status } = await setup();
+    await preload()(h, calendar);
+    await outbox().procesar();
+    expect(await status()).toMatchObject({ status: 'hecha' });
+    expect(calendar.all()).toHaveLength(1);
+  });
+
+  it('un evento que la persona borró (cancelled) nunca se recrea', async () => {
+    const { h, calendar, calls, outbox, status } = await setup();
+    const action = await preload()(h, calendar);
+    calendar.cancel(CALENDAR, action.eventId);
+    await outbox().procesar();
+    expect(await status()).toMatchObject({ status: 'cancelada_por_usuario' });
+    expect(await outbox().procesar()).toBe(0);
+    expect(calls.insert).toBe(1);
+    expect(calendar.all()).toHaveLength(1);
+    expect(await calendar.list(CALENDAR)).toEqual([]);
+  });
+
+  it('si el identificador pertenece a otro contenido, falla sin tocarlo', async () => {
+    const { h, calendar, outbox, status } = await setup();
+    await preload('otro-hash')(h, calendar);
+    await outbox().procesar();
+    expect(await status()).toMatchObject({ status: 'fallida', errorCode: 'id_en_uso' });
+    expect(calendar.all()[0]!.properties['jv_hash']).toBe('otro-hash');
+  });
+});
