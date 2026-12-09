@@ -1,6 +1,6 @@
 # ADR-0007 · Decisiones de PR-4
 
-**Estado:** propuesto
+**Estado:** aceptado
 
 ## Contexto
 
@@ -30,9 +30,19 @@ fijaba o lo que la implementación obligó a precisar.
    permite Amazon) la comprueba el verificador oficial y además se rechaza una fecha futura de más de
    150 s. La regla de **6 s** para solicitudes con efecto es del núcleo y usa la marca de tiempo de la
    solicitud: una de 100 s es auténtica pero no puede crear trabajos ni guardar eventos.
-4. **Orden de las comprobaciones:** ruta y método (sin leer el cuerpo) → tamaño → tasa → firma →
-   forma → tiempo → ID de skill → identidad. Una solicitud rechazada responde 400 vacío y no cambia
-   ningún estado; solo una skill ajena deja un evento de auditoría con un código enumerado.
+4. **Orden de las comprobaciones y códigos de respuesta.** Primero las que decide el gateway sin
+   confiar en la solicitud, y después las de la verificación de Alexa. Cada rechazo deja un único motivo
+   enumerado en el registro, nunca el cuerpo.
+   - **Gateway** (ruta y método, sin leer el cuerpo → tamaño → tasa): responde `404` si la ruta no es
+     `/alexa`, `405` con `Allow: POST` si el método no es `POST`, `413` si el cuerpo pasa de 64 KB y
+     `429` con `Retry-After: 60` si se agota el límite de tasa. Un fallo interno responde `500`.
+   - **Verificación de Alexa** (firma → forma → tiempo → ID de skill): todo rechazo responde `400` vacío,
+     con el motivo `firma`, `forma`, `tiempo` o `skill_ajena`. Solo una skill ajena deja además un
+     evento de auditoría con un código enumerado.
+   - **Identidad:** no es un rechazo HTTP. Una solicitud auténtica de una persona sin emparejar recibe
+     `200` con la respuesta hablada de quien nunca se emparejó (ver 5), de modo que el código no revela
+     el estado del emparejamiento.
+   - Ningún rechazo cambia estado, salvo el evento de auditoría de la skill ajena.
 5. **Emparejamiento.** Una ventana abierta por `jarvis pair`: código de 4 dígitos de un solo uso,
    5 minutos de vida y 5 intentos fallidos como máximo (al quinto la ventana se cierra y ni el código
    correcto sirve). Solo se guarda la huella con clave del código. Un código incorrecto, vencido o ya
