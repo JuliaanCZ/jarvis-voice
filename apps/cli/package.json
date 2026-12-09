@@ -6,6 +6,7 @@
   "dependencies": {
     "@jarvis/alexa": "workspace:*",
     "@jarvis/calendar-fake": "workspace:*",
+    "@jarvis/calendar-google": "workspace:*",
     "@jarvis/config": "workspace:*",
     "@jarvis/core": "workspace:*",
     "@jarvis/gateway": "workspace:*",

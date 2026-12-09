@@ -85,8 +85,16 @@ export interface TurnOptions {
   timeZone: string;
   phrases?: ControlPhrases;
   maxPromptChars?: number;
-  /** El calendario de destino de lo que se propone. */
-  calendar?: { name: string; destino: Destination };
+  /**
+   * El calendario de destino de lo que se propone. `id` es el identificador del calendario cuando
+   * lo hay (Google): es lo que se guarda como destino; el nombre solo se dice en voz alta.
+   */
+  calendar?: { name: string; destino: Destination; id?: string };
+  /**
+   * ¿Se puede guardar ahora en ese calendario? Si no (acceso revocado, calendario perdido,
+   * creación incierta), no se abre ni se guarda nada y se avisa. Sin esta función, siempre.
+   */
+  calendarAvailable?(): boolean;
   /**
    * ¿Ya hay en el calendario un evento con esa clave (`jv_dedupe`)? Lo responde quien conoce el
    * calendario, fuera de la transacción del turno. Si falla, el turno sigue con lo que sabe Jarvis.
@@ -370,13 +378,19 @@ class Turn {
 
   /** Acciones aprobadas que esperan otra aprobación y todavía tienen contenido que leer. */
   #unsavedActions(): { action: Action; payload: EventPayload }[] {
+    const destination = this.#destination();
     const inCapture = new Set(
       this.#openCapture()?.items.flatMap((item) => (item.fixed ? [item.fixed.proposalId] : [])) ??
         [],
     );
     return this.tx.listActions(this.owner).flatMap((action) => {
-      const payload = this.tx.getProposal(action.proposalId)?.payload;
-      return action.status === 'requiere_aprobacion' && payload && !inCapture.has(action.proposalId)
+      const proposal = this.tx.getProposal(action.proposalId);
+      const payload = proposal?.payload;
+      // Lo aprobado para otro calendario no se vuelve a ofrecer: cambiar el destino no lo mueve.
+      return action.status === 'requiere_aprobacion' &&
+        payload &&
+        proposal.destination === destination &&
+        !inCapture.has(action.proposalId)
         ? [{ action, payload }]
         : [];
     });
@@ -450,7 +464,19 @@ class Turn {
       : say(replies.captureWaiting);
   }
 
+  /** El destino que se guarda en las propuestas: el ID del calendario, o su nombre en el simulado. */
+  #destination(): string {
+    const calendar: NonNullable<TurnOptions['calendar']> =
+      this.options.calendar ?? DEFAULT_CALENDAR;
+    return calendar.id ?? calendar.name;
+  }
+
+  #available(): boolean {
+    return this.options.calendarAvailable ? this.options.calendarAvailable() : true;
+  }
+
   #startCapture(kind: EventKind): Salida {
+    if (!this.#available()) return say(replies.calendarUnavailable);
     this.clearQuestions();
     const now = this.context.now;
     const open = this.#openCapture();
@@ -570,6 +596,13 @@ class Turn {
   #save(): Salida {
     const capture = this.#openCapture();
     if (!capture) return say(this.#justSaved() ? replies.alreadySaved : replies.nothingToSave);
+    if (!this.#available()) return say(replies.calendarUnavailable);
+    const destination = this.#destination();
+    const elsewhere = capture.items.some(
+      (item) =>
+        item.fixed && this.tx.getProposal(item.fixed.proposalId)?.destination !== destination,
+    );
+    if (elsewhere) return say(replies.destinationChanged);
 
     const { ready } = partition(capture.items, this.#analysis());
     const payloads = ready.map((entry) => entry.payload);
@@ -578,7 +611,6 @@ class Turn {
 
     // La lectura se consume aquí: crea las propuestas y sus aprobaciones en esta misma transacción.
     const { now, epoch, sessionHash } = this.context;
-    const destination = (this.options.calendar ?? DEFAULT_CALENDAR).name;
     const effects: Efecto[] = [];
     for (const { item, payload } of ready) {
       const proposalId = item.fixed?.proposalId ?? this.deps.newId('r');

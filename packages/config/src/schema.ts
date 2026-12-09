@@ -75,6 +75,15 @@ export const configSchema = z.strictObject({
     backend: z.enum(['fake', 'google']),
     name: z.string().min(1).max(100),
     reminders: z.strictObject({ entrega: z.array(ranged(0, 40320)) }),
+    /** Solo con `backend: google`. Ninguna clave es un secreto: el archivo de cliente se lee del disco. */
+    google: z
+      .strictObject({
+        /** El archivo de cliente OAuth («Descargar JSON»), relativo a este archivo de configuración. */
+        clientFile: z.string().min(1).optional(),
+        /** `personal` no caduca; `testing` obliga a autorizar de nuevo cada 7 días. */
+        audience: z.enum(['personal', 'testing']).optional(),
+      })
+      .optional(),
   }),
   providers: z.strictObject({
     anthropic: z.strictObject({ ...cliProvider('claude'), model: z.string() }),

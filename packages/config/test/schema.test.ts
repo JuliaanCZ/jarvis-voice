@@ -98,6 +98,22 @@ describe('esquema de la instalación', () => {
     );
   });
 
+  it('acepta calendar.google y rechaza claves o audiencias desconocidas', () => {
+    const config = baseConfig();
+    Object.assign(config.calendar, {
+      google: { clientFile: 'data/google-client.json', audience: 'testing' },
+    });
+    expect(check(config).errors).toEqual([]);
+    Object.assign(config.calendar, { google: { audience: 'publica' } });
+    expect(errorMessages(check(config))).toEqual([
+      'valor inválido en calendar.google.audience: valores admitidos: personal, testing',
+    ]);
+    Object.assign(config.calendar, { google: { calendarId: 'primary' } });
+    expect(check(config).errors).toHaveLength(1);
+    Object.assign(config.calendar, { google: { clientFile: '' } });
+    expect(check(config).errors).toHaveLength(1);
+  });
+
   it('distingue una clave ausente, un valor no admitido y un tipo incorrecto', () => {
     const config = baseConfig();
     config.installation.mode = 'hibrido';

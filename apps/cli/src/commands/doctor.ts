@@ -14,6 +14,8 @@ export interface DoctorEnvironment {
   version(command: 'pnpm' | 'git'): string | undefined;
   /** Estado de la clave maestra, ya consultado. */
   masterKey?: MasterKeyStatus;
+  /** Estado local de Google Calendar, ya consultado; solo con `calendar.backend: google`. */
+  google?: { level: Level; detail: string };
 }
 
 export type Level = 'ok' | 'aviso' | 'error';
@@ -120,6 +122,7 @@ export function runDoctor(env: DoctorEnvironment, file?: string) {
     checkConfig(env, file),
   ];
   if (env.masterKey) checks.push(check(env.masterKey.level, 'clave', env.masterKey.detail));
+  if (env.google) checks.push(check(env.google.level, 'google', env.google.detail));
   return {
     lines: checks.map((c) => `${c.level} ${c.name}: ${c.detail}`),
     exitCode: checks.some((c) => c.level === 'error') ? 1 : 0,

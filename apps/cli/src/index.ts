@@ -11,6 +11,13 @@ import { runDoctor, type DoctorEnvironment, type MasterKeyStatus } from './comma
 import { keysInit } from './commands/keys-init.js';
 import { calibrateReport, calibrateStart } from './commands/calibrate.js';
 import { gatewayCommand, productionDeps } from './commands/gateway.js';
+import {
+  googleDoctorCheck,
+  googleLogin,
+  googleRevoke,
+  googleStatus,
+  productionGoogleCli,
+} from './commands/google.js';
 import { pairOpen, productionPair, pairRevoke, pairStatus } from './commands/pair.js';
 import { statusCommand } from './commands/status.js';
 import { skillRender } from './commands/skill-render.js';
@@ -19,7 +26,7 @@ import { systemKeyProvider } from './system-key.js';
 
 const USAGE = `uso:
   jarvis config validate [--file <ruta>] [--strict] [--json]
-  jarvis doctor [--file <ruta>]
+  jarvis doctor [--file <ruta>] [--db <ruta>]
   jarvis simulate [--script <archivo>] [--db <ruta>]
   jarvis calendar list [--db <ruta>] [--file <ruta>]
   jarvis skill render [--file <ruta>] [--out <archivo>]
@@ -30,6 +37,9 @@ const USAGE = `uso:
   jarvis pair --db <ruta> [--file <ruta>]
   jarvis pair status --db <ruta> [--file <ruta>]
   jarvis pair revoke --id <identidad> --db <ruta> [--file <ruta>]
+  jarvis google login --db <ruta> [--file <ruta>] [--crear-nuevo | --asociar <ID>]
+  jarvis google status --db <ruta> [--file <ruta>] [--verificar]
+  jarvis google revoke --db <ruta> [--file <ruta>]
   jarvis keys init --backend memory|dpapi`;
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
@@ -63,7 +73,7 @@ async function masterKeyStatus(): Promise<MasterKeyStatus> {
 /** Opciones que admite cada comando; cualquier otra es un error de uso. */
 const COMMANDS: Record<string, readonly string[]> = {
   'config validate': ['file', 'strict', 'json'],
-  doctor: ['file'],
+  doctor: ['file', 'db'],
   simulate: ['script', 'db'],
   'calendar list': ['db', 'file'],
   'keys init': ['backend'],
@@ -75,6 +85,9 @@ const COMMANDS: Record<string, readonly string[]> = {
   pair: ['file', 'db'],
   'pair status': ['file', 'db'],
   'pair revoke': ['file', 'db', 'id'],
+  'google login': ['file', 'db', 'crear-nuevo', 'asociar'],
+  'google status': ['file', 'db', 'verificar'],
+  'google revoke': ['file', 'db'],
 };
 
 async function main(argv: string[], output: Output): Promise<number> {
@@ -96,6 +109,9 @@ async function main(argv: string[], output: Output): Promise<number> {
         backend: { type: 'string' },
         out: { type: 'string' },
         id: { type: 'string' },
+        'crear-nuevo': { type: 'boolean' },
+        asociar: { type: 'string' },
+        verificar: { type: 'boolean' },
       },
     });
   } catch {
@@ -118,7 +134,15 @@ async function main(argv: string[], output: Output): Promise<number> {
         output,
       );
     case 'doctor': {
-      const environment = { ...systemEnvironment, masterKey: await masterKeyStatus() };
+      const google = await googleDoctorCheck(
+        { file: values.file ?? 'jarvis.config.yaml', db: values.db },
+        Date.now(),
+      );
+      const environment = {
+        ...systemEnvironment,
+        masterKey: await masterKeyStatus(),
+        ...(google ? { google } : {}),
+      };
       const report = runDoctor(environment, values.file);
       output.out(report.lines.join('\n'));
       return report.exitCode;
@@ -155,6 +179,28 @@ async function main(argv: string[], output: Output): Promise<number> {
       const stop = new AbortController();
       process.once('SIGINT', () => stop.abort());
       return pairOpen(target, output, { ...productionPair, signal: stop.signal });
+    }
+    case 'google login':
+    case 'google status':
+    case 'google revoke': {
+      if (!values.db) return usage();
+      const target = { file: values.file ?? 'jarvis.config.yaml', db: values.db };
+      if (command === 'google revoke') return googleRevoke(target, output);
+      if (command === 'google status') {
+        return googleStatus(target, { verify: values.verificar ?? false }, output);
+      }
+      if (values['crear-nuevo'] && values.asociar !== undefined) return usage();
+      const resolution = values['crear-nuevo']
+        ? ({ kind: 'crear_nuevo' } as const)
+        : values.asociar !== undefined
+          ? ({ kind: 'asociar', calendarId: values.asociar } as const)
+          : undefined;
+      const stop = new AbortController();
+      process.once('SIGINT', () => stop.abort());
+      return googleLogin(target, resolution, output, {
+        ...productionGoogleCli,
+        signal: stop.signal,
+      });
     }
     case 'calendar list':
       return calendarList({ db: values.db, file: values.file }, output);

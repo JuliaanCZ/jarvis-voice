@@ -1,10 +1,13 @@
+import { resolve } from 'node:path';
+
 import {
   ConfigReadError,
   EXAMPLE_INSTALLATION_ID,
   formatResult,
   loadConfigFile,
 } from '@jarvis/config';
-import { formatCalendar } from '@jarvis/core';
+import { FakeCalendar } from '@jarvis/calendar-fake';
+import { CalendarError, formatCalendar } from '@jarvis/core';
 import {
   DecryptionError,
   deriveKeys,
@@ -13,6 +16,7 @@ import {
 } from '@jarvis/security';
 
 import { systemKeyProvider } from '../system-key.js';
+import { openBinding, productionGoogleDeps, type GoogleDeps } from './calendar-binding.js';
 import { calendarFile, loadCalendar } from './calendar-file.js';
 import type { Output } from './config-validate.js';
 import { SIMULATOR_CALENDAR } from './simulate.js';
@@ -32,6 +36,7 @@ export async function calendarList(
   command: CalendarListCommand,
   output: Output,
   persistentKey: () => KeyProvider = systemKeyProvider,
+  google: GoogleDeps = productionGoogleDeps,
 ): Promise<number> {
   if (!command.db) {
     output.out(formatCalendar(SIMULATOR_CALENDAR, []).join('\n'));
@@ -45,13 +50,35 @@ export async function calendarList(
   let calendarName = SIMULATOR_CALENDAR;
   try {
     if (command.file !== undefined) {
-      const { config, result } = loadConfigFile(command.file);
+      const { config, result, baseDir } = loadConfigFile(command.file);
       if (!config) {
         output.err(formatResult(result));
         return 1;
       }
       installationId = config.installation.id;
       calendarName = config.calendar.name;
+      if (config.calendar.backend === 'google') {
+        const { cipher } = deriveKeys(await persistentKey().getKey(), installationId);
+        const binding = await openBinding({
+          config,
+          baseDir,
+          db: resolve(command.db),
+          cipher,
+          fake: new FakeCalendar(),
+          saveFake: () => undefined,
+          google,
+        });
+        // Solo el calendario vinculado: nunca uno que se indique, ni el principal.
+        if (!binding.available()) {
+          output.err(
+            `Google Calendar no está disponible (${binding.unavailableReason()}). ` +
+              'Revisa «jarvis google status».',
+          );
+          return 1;
+        }
+        output.out(formatCalendar(binding.name, await binding.list()).join('\n'));
+        return 0;
+      }
     }
     const { cipher } = deriveKeys(await persistentKey().getKey(), installationId);
     const calendar = loadCalendar(calendarFile(command.db), cipher, installationId);
@@ -64,6 +91,8 @@ export async function calendarList(
     }
     if (error instanceof KeyUnavailableError || error instanceof DecryptionError) {
       output.err(error.message);
+    } else if (error instanceof CalendarError) {
+      output.err('no se pudo leer el calendario de Google (sin conexión o sin respuesta)');
     } else {
       output.err('no se pudo leer el calendario simulado');
     }

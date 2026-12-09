@@ -7,9 +7,13 @@
  * siguiente) la resuelve consultando el calendario, nunca repitiendo a ciegas.
  */
 import {
+  CalendarAuthError,
   CalendarConflictError,
   CalendarNetworkError,
+  CalendarRejectedError,
   CalendarTimeoutError,
+  CalendarUncertainError,
+  CalendarWriteRefusedError,
   isProposalEvent,
   toCalendarEvent,
   type CalendarEvent,
@@ -25,6 +29,16 @@ export interface OutboxOptions {
   /** Recordatorios de una entrega, en minutos antes (la configuración trae 1440 y 120). */
   deliveryReminders?: readonly number[];
   maxAttempts?: number;
+  /**
+   * ¿Atiende este proceso ese destino ahora? Lo que no atiende (otro calendario, o el acceso
+   * detenido) se deja como está: ni se escribe ni se consulta ni se cambia de estado.
+   */
+  serves?(destination: string): boolean;
+}
+
+/** Límites de una pasada: la señal corta las esperas y detiene lo que todavía no empezó. */
+export interface PassOptions {
+  signal?: AbortSignal;
 }
 
 export const DEFAULT_REMINDERS = [1440, 120] as const;
@@ -70,17 +84,28 @@ export class Outbox {
    * Procesa las acciones a las que les toca, cada una como mucho una vez por llamada, de la más
    * antigua a la más reciente. Devuelve cuántas llegaron a hablar con el calendario.
    */
-  async procesar(): Promise<number> {
-    await this.reconciliar();
+  async procesar(pass: PassOptions = {}): Promise<number> {
+    await this.reconciliar(pass);
     const ids = await this.deps.store.transaction((tx) =>
       tx
         .listActions()
-        .filter((action) => this.#due(action, this.deps.clock.now()))
+        .filter((action) => this.#due(action, this.deps.clock.now()) && this.#served(tx, action))
         .map((action) => action.id),
     );
     let contacted = 0;
-    for (const id of ids) if (await this.#attempt(id)) contacted += 1;
+    for (const id of ids) {
+      // Agotado el tiempo no se empieza nada nuevo: queda para la siguiente pasada.
+      if (pass.signal?.aborted) break;
+      if (await this.#attempt(id, pass.signal)) contacted += 1;
+    }
     return contacted;
+  }
+
+  #served(tx: StoreTransaction, action: Action): boolean {
+    const { serves } = this.options;
+    if (!serves) return true;
+    const proposal = tx.getProposal(action.proposalId);
+    return proposal !== undefined && proposal !== null && serves(proposal.destination);
   }
 
   /**
@@ -95,23 +120,24 @@ export class Outbox {
    *
    * Si el calendario no responde, nada cambia y se vuelve a intentar la verificación.
    */
-  async reconciliar(): Promise<number> {
+  async reconciliar(pass: PassOptions = {}): Promise<number> {
     await this.runtime.tick();
     const { store } = this.deps;
     const targets = await store.transaction((tx) => {
       const epoch = tx.currentEpoch()!.id;
       return tx
         .listActions()
-        .filter((action) => this.#unverified(tx, action, epoch))
+        .filter((action) => this.#unverified(tx, action, epoch) && this.#served(tx, action))
         .map((action) => ({ id: action.id, status: action.status }));
     });
     let resolved = 0;
     for (const { id, status } of targets) {
+      if (pass.signal?.aborted) break;
       const snapshot = await store.transaction((tx) => {
         const action = tx.getAction(id)!;
         return { action, proposal: tx.getProposal(action.proposalId)! };
       });
-      const found = await this.lookup(snapshot.action, snapshot.proposal);
+      const found = await this.lookup(snapshot.action, snapshot.proposal, pass.signal);
       const verdict = RECONCILED[found.kind];
       if (!verdict) {
         // Sin respuesta del calendario: una acción dudosa sigue dudosa; una pendiente no cambia.
@@ -160,13 +186,13 @@ export class Outbox {
   }
 
   /** Un intento completo. `true` si se llamó al calendario. */
-  async #attempt(actionId: string): Promise<boolean> {
+  async #attempt(actionId: string, signal?: AbortSignal): Promise<boolean> {
     const claim = await this.#claim(actionId);
     if (!claim) return false;
 
     if (claim.retry) {
       // Tras un fallo incierto se mira primero el calendario: puede que ya esté.
-      const found = await this.lookup(claim.action, claim.proposal);
+      const found = await this.lookup(claim.action, claim.proposal, signal);
       if (found.kind !== 'ausente') return this.#afterLookup(claim.action, found);
     }
     if (!claim.proposal.payload) {
@@ -191,9 +217,18 @@ export class Outbox {
       deliveryReminders: this.options.deliveryReminders ?? DEFAULT_REMINDERS,
     });
     try {
-      await this.calendar.insert(claim.proposal.destination, event);
+      await this.calendar.insert(claim.proposal.destination, event, {
+        ...(signal ? { signal } : {}),
+        // Con un calendario remoto pasa tiempo entre aquí y el envío (renovar credenciales): la
+        // autorización se mira otra vez en el último instante y, si ya no vale, no sale nada.
+        beforeSend: () => this.#refusal(claim),
+      });
     } catch (error) {
-      await this.#failed(claim.action, error);
+      if (error instanceof CalendarWriteRefusedError) {
+        await this.#settle(actionId, 'requiere_aprobacion', error.reason);
+        return false;
+      }
+      await this.#failed(claim.action, error, signal);
       return true;
     }
     this.runtime.exitoDeRed();
@@ -254,11 +289,20 @@ export class Outbox {
     });
   }
 
-  async #failed(action: Action, error: unknown): Promise<void> {
+  async #failed(action: Action, error: unknown, signal?: AbortSignal): Promise<void> {
     if (error instanceof CalendarConflictError) {
       // Ya existe el identificador: puede ser el evento de un intento anterior.
-      const found = await this.lookup(action, await this.#proposal(action));
+      const found = await this.lookup(action, await this.#proposal(action), signal);
       await this.#afterLookup(action, found.kind === 'ausente' ? { kind: 'conflicto' } : found);
+      return;
+    }
+    // Nada se aplicó: se pide otra aprobación (misma propuesta, mismo identificador) o se descarta.
+    if (error instanceof CalendarAuthError) {
+      await this.#settle(action.id, 'requiere_aprobacion', 'google_requiere_autorizacion');
+      return;
+    }
+    if (error instanceof CalendarRejectedError) {
+      await this.#settle(action.id, 'fallida', `rechazada_${error.reason}`);
       return;
     }
     if (error instanceof CalendarNetworkError) await this.runtime.falloDeRed();
@@ -267,7 +311,9 @@ export class Outbox {
         ? 'sin_red'
         : error instanceof CalendarTimeoutError
           ? 'tiempo_agotado'
-          : 'error_desconocido';
+          : error instanceof CalendarUncertainError
+            ? 'incierto'
+            : 'error_desconocido';
     await this.deps.store.transaction((tx) => {
       const current = tx.getAction(action.id)!;
       const retryAt = this.deps.clock.now() + backoff(current.attempts);
@@ -280,10 +326,14 @@ export class Outbox {
   }
 
   /** Consulta el calendario por el identificador de la acción. */
-  async lookup(action: Action, proposal: Proposal): Promise<Lookup> {
+  async lookup(action: Action, proposal: Proposal, signal?: AbortSignal): Promise<Lookup> {
     let event: CalendarEvent | null;
     try {
-      event = await this.calendar.get(proposal.destination, action.eventId);
+      event = await this.calendar.get(
+        proposal.destination,
+        action.eventId,
+        signal ? { signal } : undefined,
+      );
     } catch (error) {
       if (error instanceof CalendarNetworkError) await this.runtime.falloDeRed();
       return { kind: 'incierto' };
