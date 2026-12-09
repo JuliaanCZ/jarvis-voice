@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { checkInvocationName } from './invocation-name.js';
 import { isSupportedLocale, SUPPORTED_LOCALES } from './locale.js';
 import { formatPath, type Finding } from './report.js';
 import { isValidTimeZone } from './timezone.js';
@@ -9,6 +10,7 @@ type Problem =
   | { kind: 'range'; min: number; max: number }
   | { kind: 'timezone'; value: string }
   | { kind: 'locale'; value: string }
+  | { kind: 'invocation'; message: string }
   | { kind: 'invalid'; reason: string };
 
 function check<T extends z.ZodType>(
@@ -56,7 +58,10 @@ export const configSchema = z.strictObject({
       /^amzn1\.ask\.skill\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
       'no tiene el formato de un ID de skill',
     ),
-    invocationName: z.string(),
+    invocationName: check(z.string(), (value) => {
+      const message = checkInvocationName(value);
+      return message ? { kind: 'invocation', message } : undefined;
+    }),
     ingress: z.enum(['direct', 'bridge']),
     calibrationFile: z.string().min(1),
     phrases: z.strictObject({
@@ -132,6 +137,8 @@ function problemFinding(path: string, problem: Problem): Finding {
         path,
         message: `idioma no soportado: ${problem.value} (soportados: ${SUPPORTED_LOCALES.join(', ')})`,
       };
+    case 'invocation':
+      return { path, message: problem.message };
     case 'invalid':
       return invalidValue(path, problem.reason);
   }
