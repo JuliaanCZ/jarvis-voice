@@ -9,3 +9,4 @@ export * from './runtime/clock.js';
 export * from './runtime/epoch.js';
 export * from './store/port.js';
 export * from './store/purge.js';
+export * from './time/index.js';
