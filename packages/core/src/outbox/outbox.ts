@@ -164,16 +164,6 @@ export class Outbox {
     const claim = await this.#claim(actionId);
     if (!claim) return false;
 
-    // Una suspensión entre la toma y el envío cambia la época: no se envía nada.
-    await this.runtime.observarReloj();
-    const stillHere = await this.deps.store.transaction(
-      (tx) => tx.currentEpoch()!.id === claim.epoch,
-    );
-    if (!stillHere) {
-      await this.#settle(actionId, 'requiere_aprobacion', 'cambio_de_epoca');
-      return false;
-    }
-
     if (claim.retry) {
       // Tras un fallo incierto se mira primero el calendario: puede que ya esté.
       const found = await this.lookup(claim.action, claim.proposal);
@@ -181,6 +171,15 @@ export class Outbox {
     }
     if (!claim.proposal.payload) {
       await this.#settle(actionId, 'fallida', 'sin_contenido');
+      return false;
+    }
+
+    // La consulta de arriba pudo tardar: la autorización se vuelve a comprobar JUSTO antes de
+    // escribir. Si el evento no existe y ya no vale, se pide otra confirmación sobre la misma
+    // propuesta y el mismo identificador, y no se escribe nada.
+    const refused = await this.#refusal(claim);
+    if (refused) {
+      await this.#settle(actionId, 'requiere_aprobacion', refused);
       return false;
     }
 
@@ -200,6 +199,25 @@ export class Outbox {
     this.runtime.exitoDeRed();
     await this.#settle(actionId, 'hecha', null);
     return true;
+  }
+
+  /**
+   * `null` si todavía se puede escribir: sigue la época del reclamo y la aprobación sigue vigente.
+   * Lee el reloj y la época en el momento de la llamada, después de cualquier espera anterior.
+   */
+  async #refusal(claim: { epoch: string; approval: Approval }): Promise<string | null> {
+    await this.runtime.observarReloj();
+    return this.deps.store.transaction((tx) => {
+      const epoch = tx.currentEpoch()!.id;
+      if (epoch !== claim.epoch) return 'cambio_de_epoca';
+      // La aprobación ya está consumida por esta misma acción: se mira solo su vigencia.
+      const approval = tx.getApproval(claim.approval.id);
+      const decision = puedeEjecutar(approval && { ...approval, consumedAt: null }, {
+        epoch,
+        now: this.deps.clock.now(),
+      });
+      return decision.ok ? null : decision.reason;
+    });
   }
 
   /**

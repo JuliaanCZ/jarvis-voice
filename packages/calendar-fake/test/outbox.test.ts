@@ -206,6 +206,75 @@ describe('una autorización que no vale no escribe nada (SEC-RET-04)', () => {
   });
 });
 
+describe('la autorización se vuelve a comprobar justo antes de escribir', () => {
+  /**
+   * Un reintento: el primer intento deja la acción `incierta` sin crear nada, y durante la consulta
+   * previa del segundo ocurre `during` (el calendario responde que el evento no existe).
+   */
+  async function slowLookup(during: (h: Harness) => Promise<void>) {
+    const ctx = await setup((c) => c.inject('timeout'));
+    const { h, calendar, calls, outbox } = ctx;
+    await outbox().procesar();
+    expect(calendar.all()).toEqual([]);
+    const insertsBefore = calls.insert;
+    await h.wait(1_000);
+    const slow = {
+      backend: 'fake' as const,
+      insert: (...args: Parameters<FakeCalendar['insert']>) => {
+        calls.insert += 1;
+        return calendar.insert(...args);
+      },
+      get: async (...args: Parameters<FakeCalendar['get']>) => {
+        calls.get += 1;
+        const found = await calendar.get(...args);
+        await during(h);
+        return found;
+      },
+      findByDedupe: calendar.findByDedupe.bind(calendar),
+      list: calendar.list.bind(calendar),
+    };
+    await new Outbox(h.deps, h.runtime, slow).procesar();
+    return { ...ctx, insertsBefore };
+  }
+
+  it('si la aprobación vence durante la consulta, no escribe y pide otra confirmación', async () => {
+    const { h, calendar, calls, insertsBefore, outbox, status } = await slowLookup(async (h) => {
+      // Con el proceso encendido (pasos de 30 s): el tiempo pasa sin que haya una suspensión.
+      await h.wait(5 * 60_000);
+    });
+    expect(calls.get).toBe(1);
+    expect(calls.insert).toBe(insertsBefore);
+    expect(calendar.all()).toEqual([]);
+    expect(await status()).toMatchObject({ status: 'requiere_aprobacion', errorCode: 'vencida' });
+
+    // Misma propuesta, misma acción y mismo ID: una confirmación nueva la deja pasar.
+    const before = await status();
+    await h.open();
+    expect(await h.say('sí, guárdalo')).toBe('Guardada.');
+    expect(await status()).toMatchObject({
+      id: before.id,
+      proposalId: before.proposalId,
+      eventId: before.eventId,
+      status: 'pendiente',
+    });
+    await outbox().procesar();
+    expect(calendar.all().map((e) => e.id)).toEqual([before.eventId]);
+  });
+
+  it('si cambia la época durante la consulta, no escribe y pide otra confirmación', async () => {
+    const { calendar, calls, insertsBefore, status } = await slowLookup(async (h) => {
+      await h.jump(31_000);
+    });
+    expect(calls.get).toBe(1);
+    expect(calls.insert).toBe(insertsBefore);
+    expect(calendar.all()).toEqual([]);
+    expect(await status()).toMatchObject({
+      status: 'requiere_aprobacion',
+      errorCode: 'cambio_de_epoca',
+    });
+  });
+});
+
 describe('fallos inciertos (SEC-RET-01)', () => {
   it('si el evento se creó y la respuesta se perdió, el reintento lo reconoce y no duplica', async () => {
     const { h, calendar, outbox, status } = await setup((c) => c.inject('after_insert'));
