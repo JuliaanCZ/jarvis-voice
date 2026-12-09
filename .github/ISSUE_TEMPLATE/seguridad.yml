@@ -1,0 +1,16 @@
+name: Seguridad
+description: No describas aquí la vulnerabilidad; usa el reporte privado.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **No publiques detalles en este formulario.**
+        Ve a la pestaña **Security** del repositorio y usa **Report a vulnerability**.
+        Consulta `SECURITY.md`.
+  - type: checkboxes
+    id: confirmacion
+    attributes:
+      label: Confirmación
+      options:
+        - label: Este issue no contiene detalles de la vulnerabilidad ni secretos.
+          required: true

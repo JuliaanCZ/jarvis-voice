@@ -1,0 +1,11 @@
+node_modules/
+dist/
+coverage/
+build/
+.tools/
+pnpm-lock.yaml
+LICENSE
+
+# Documentos aprobados: se versionan sin cambios
+docs/PLAN.md
+docs/encargos/

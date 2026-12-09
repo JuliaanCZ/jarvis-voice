@@ -1,0 +1,26 @@
+title = "jarvis"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "jarvis-alexa-skill-id"
+description = "ID real de una skill de Alexa"
+regex = '''amzn1\.ask\.skill\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'''
+keywords = ["amzn1.ask.skill"]
+
+[[rules.allowlists]]
+description = "UUID de ceros de los ejemplos"
+regexes = ['''amzn1\.ask\.skill\.00000000-0000-0000-0000-000000000000''']
+
+[[rules]]
+id = "jarvis-tailnet-host"
+description = "Nombre de un equipo de una tailnet"
+regex = '''[a-z0-9-]+\.[a-z0-9-]+\.ts\.net'''
+keywords = [".ts.net"]
+
+[[rules]]
+id = "jarvis-workers-host"
+description = "Dirección de un Worker propio"
+regex = '''[a-z0-9-]+\.[a-z0-9-]+\.workers\.dev'''
+keywords = [".workers.dev"]

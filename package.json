@@ -1,0 +1,36 @@
+{
+  "name": "jarvis",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.34.9",
+  "engines": {
+    "node": ">=24 <25"
+  },
+  "scripts": {
+    "format:check": "prettier --check .",
+    "lint": "eslint . --max-warnings 0",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
+    "build": "pnpm -r run build",
+    "verify": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test && pnpm build && pnpm jarvis config validate --file config/jarvis.config.example.yaml && pnpm jarvis config validate --strict --file config/demo.config.yaml",
+    "jarvis": "tsx --conditions=jarvis-source apps/cli/src/index.ts",
+    "tools:fetch": "node scripts/tools/fetch-tool.mjs gitleaks",
+    "secrets:scan": "node scripts/tools/gitleaks.mjs git --redact --config .gitleaks.toml",
+    "prepare": "lefthook install"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@types/node": "24.19.4",
+    "@vitest/coverage-v8": "5.1.2",
+    "eslint": "10.16.0",
+    "eslint-config-prettier": "10.2.0",
+    "lefthook": "2.3.2",
+    "prettier": "3.10.2",
+    "tsx": "4.23.15",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.75.0",
+    "vitest": "5.1.2",
+    "yaml": "2.9.1"
+  }
+}
