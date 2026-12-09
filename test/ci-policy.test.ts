@@ -5,6 +5,7 @@ import { parse } from 'yaml';
 
 interface Step {
   uses?: string;
+  run?: string;
   with?: Record<string, unknown>;
 }
 interface Workflow {
@@ -41,6 +42,14 @@ describe('política del CI', () => {
     expect(Object.keys(workflow.jobs)).toEqual(
       expect.arrayContaining(['verify', 'secrets', 'deps']),
     );
+  });
+
+  it('verify prepara gitleaks antes de ejecutar las pruebas', () => {
+    const runs = workflow.jobs['verify']?.steps.map((step) => step.run) ?? [];
+    const fetched = runs.indexOf('node scripts/tools/fetch-tool.mjs gitleaks');
+    expect(fetched).toBeGreaterThanOrEqual(0);
+    expect(fetched).toBeLessThan(runs.indexOf('pnpm verify'));
+    expect(fetched).toBeLessThan(runs.indexOf('pnpm test:coverage'));
   });
 
   it('ningún checkout conserva credenciales', () => {
