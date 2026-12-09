@@ -62,6 +62,9 @@ importers:
       '@jarvis/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@jarvis/gateway':
+        specifier: workspace:*
+        version: link:../../packages/gateway
       '@jarvis/security':
         specifier: workspace:*
         version: link:../../packages/security
@@ -71,6 +74,9 @@ importers:
       '@jarvis/store-sqlite':
         specifier: workspace:*
         version: link:../../packages/store-sqlite
+      ask-sdk-express-adapter:
+        specifier: 2.14.0
+        version: 2.14.0(ask-sdk-core@2.14.0(ask-sdk-model@1.86.0))
 
   packages/alexa:
     dependencies:
@@ -114,6 +120,12 @@ importers:
       '@types/luxon':
         specifier: 3.7.6
         version: 3.7.6
+
+  packages/gateway:
+    dependencies:
+      '@jarvis/alexa':
+        specifier: workspace:*
+        version: link:../alexa
 
   packages/security:
     dependencies:

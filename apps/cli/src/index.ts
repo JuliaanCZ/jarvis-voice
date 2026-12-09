@@ -8,6 +8,7 @@ import { calendarList } from './commands/calendar-list.js';
 import { configValidate, type Output } from './commands/config-validate.js';
 import { runDoctor, type DoctorEnvironment, type MasterKeyStatus } from './commands/doctor.js';
 import { keysInit } from './commands/keys-init.js';
+import { gatewayCommand } from './commands/gateway.js';
 import { skillRender } from './commands/skill-render.js';
 import { simulateCommand } from './commands/simulate-command.js';
 import { systemKeyProvider } from './system-key.js';
@@ -18,6 +19,7 @@ const USAGE = `uso:
   jarvis simulate [--script <archivo>] [--db <ruta>]
   jarvis calendar list [--db <ruta>]
   jarvis skill render [--file <ruta>] [--out <archivo>]
+  jarvis gateway --db <ruta> [--file <ruta>]
   jarvis keys init --backend memory|dpapi`;
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
@@ -56,6 +58,7 @@ const COMMANDS: Record<string, readonly string[]> = {
   'calendar list': ['db'],
   'keys init': ['backend'],
   'skill render': ['file', 'out'],
+  gateway: ['file', 'db'],
 };
 
 async function main(argv: string[], output: Output): Promise<number> {
@@ -107,6 +110,9 @@ async function main(argv: string[], output: Output): Promise<number> {
       return simulateCommand({ script: values.script, db: values.db }, output);
     case 'skill render':
       return skillRender({ file: values.file ?? 'jarvis.config.yaml', out: values.out }, output);
+    case 'gateway':
+      if (!values.db) return usage();
+      return gatewayCommand({ file: values.file ?? 'jarvis.config.yaml', db: values.db }, output);
     case 'calendar list':
       return calendarList({ db: values.db }, output);
     default:

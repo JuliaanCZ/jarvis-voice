@@ -96,3 +96,18 @@ describe('jarvis skill render (proceso real)', () => {
     expect(run('skill').status).toBe(2);
   });
 });
+
+describe('jarvis gateway (proceso real)', () => {
+  it('exige --db y rechaza la configuración de demostración sin abrir nada', () => {
+    const run = (...args: string[]) =>
+      spawnSync(process.execPath, ['--conditions=jarvis-source', '--import', 'tsx', CLI, ...args], {
+        cwd: ROOT,
+        encoding: 'utf8',
+        env: { ...process.env, JARVIS_SIN_ALMACEN_DEL_SISTEMA: '1' },
+      });
+    expect(run('gateway', '--file', 'config/demo.config.yaml').status).toBe(2);
+    const demo = run('gateway', '--db', 'no-se-crea.db', '--file', 'config/demo.config.yaml');
+    expect(demo.status).toBe(1);
+    expect(demo.stderr).toContain('mode: demo no admite el gateway');
+  });
+});
