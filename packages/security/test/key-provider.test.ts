@@ -1,4 +1,10 @@
+import { mkdtempSync, readFileSync, rmSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import { describe, expect, it, vi } from 'vitest';
+
+import { fileLock } from '../src/init-lock.js';
 
 import { KeyUnavailableError, MemoryKeyProvider } from '../src/key-provider.js';
 import {
@@ -145,5 +151,45 @@ describe('WindowsKeyProvider: escritura ajena durante init', () => {
       });
     await expect(provider.init()).rejects.toThrow('no se pudo leer');
     expect(entry.deleteCredential).not.toHaveBeenCalled();
+  });
+});
+
+describe('WindowsKeyProvider: bloqueo abandonado que no se puede recuperar con seguridad', () => {
+  it('init falla con un mensaje claro y no toca la clave', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'jarvis recuperar '));
+    try {
+      const path = join(dir, 'init.lock');
+      writeFileSync(path, '999999:viejo');
+      const old = new Date(Date.now() - 60_000);
+      utimesSync(path, old, old);
+      const vivo = `${process.pid}:vivo`;
+
+      const { entry, environment } = fakeWindows();
+      const provider = new WindowsKeyProvider({
+        ...environment,
+        withInitLock: fileLock(path, {
+          pollMs: 5,
+          timeoutMs: 500,
+          isProcessAlive: (pid) => pid === process.pid,
+          // Otro keys init retira el bloqueo abandonado y toma el suyo antes de que lo hagamos.
+          beforeRetire: () => {
+            unlinkSync(path);
+            writeFileSync(path, vivo);
+          },
+        }),
+      });
+
+      await expect(provider.init()).rejects.toThrow(
+        /clave maestra no disponible: no se pudo recuperar con seguridad el bloqueo de keys init/,
+      );
+      await expect(provider.init()).rejects.toThrow('no se cambió la clave');
+      // Ni se leyó, ni se escribió, ni se borró nada del almacén.
+      expect(entry.getSecret).not.toHaveBeenCalled();
+      expect(entry.setSecret).not.toHaveBeenCalled();
+      expect(entry.deleteCredential).not.toHaveBeenCalled();
+      expect(readFileSync(path, 'utf8')).toBe(vivo);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

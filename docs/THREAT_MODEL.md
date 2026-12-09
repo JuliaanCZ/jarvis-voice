@@ -92,7 +92,10 @@ Implementado, sin Alexa, red ni cuentas. Cada control tiene su prueba automátic
   puede leerla. Proteger el equipo y la cuenta sigue siendo responsabilidad de la persona (T7).
 - Dos `keys init` simultáneos: el almacén no permite «escribir solo si no existe», así que la creación
   va bajo un bloqueo entre procesos (archivo con `wx` en `%TEMP%`, que es de cada usuario). Solo se
-  retira un bloqueo si su proceso ya no existe, y si la limpieza tras un fallo no ve su propia clave
+  retira un bloqueo si su proceso ya no existe, y se hace apartándolo con `rename` y comprobando qué se
+  apartó; si resulta ser el bloqueo de otra ejecución que acababa de tomarlo, no se puede garantizar
+  la exclusión y `keys init` falla sin tocar la clave, con el aviso de qué archivo borrar si no hay
+  otra ejecución en marcha. Si la limpieza tras un fallo no ve su propia clave
   no borra nada. Quedaría sin cubrir un programa del mismo usuario que escriba la credencial sin
   usar `jarvis`.
 - Perder la clave deja los datos ilegibles. Es el borrado criptográfico de §8.5, y todavía no hay
