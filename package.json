@@ -14,7 +14,9 @@
     "test:coverage": "vitest run --coverage",
     "build": "pnpm -r run build",
     "verify": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test && pnpm build && pnpm jarvis config validate --file config/jarvis.config.example.yaml && pnpm jarvis config validate --strict --file config/demo.config.yaml",
-    "jarvis": "tsx --conditions=jarvis-source apps/cli/src/index.ts"
+    "jarvis": "tsx --conditions=jarvis-source apps/cli/src/index.ts",
+    "tools:fetch": "node scripts/tools/fetch-tool.mjs gitleaks",
+    "secrets:scan": "node scripts/tools/gitleaks.mjs git --redact --config .gitleaks.toml"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
@@ -27,6 +29,7 @@
     "tsx": "4.23.15",
     "typescript": "6.0.3",
     "typescript-eslint": "8.75.0",
-    "vitest": "5.1.2"
+    "vitest": "5.1.2",
+    "yaml": "2.9.1"
   }
 }
