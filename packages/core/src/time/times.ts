@@ -99,7 +99,8 @@ function fromMatch(m: RegExpExecArray): TimeOutcome | null {
 }
 
 const SPECIAL: ReadonlyArray<readonly [RegExp, TimeOutcome]> = [
-  [/\bmediodia\b/, clock(12, 0)],
+  // «A las 12 del mediodía» lo resuelve el patrón general, que reconoce la franja.
+  [/(?<!\bdel |\bde la )\bmediodia\b/, clock(12, 0)],
   [/\bmedianoche\b/, { tipo: 'medianoche' }],
   [/\b(?:fin|final) d(?:el|e) dia\b/, clock(23, 59)],
 ];
