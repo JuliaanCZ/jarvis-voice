@@ -91,13 +91,15 @@ Implementado, sin Alexa, red ni cuentas. Cada control tiene su prueba automátic
 - El Administrador de credenciales no aísla programas: cualquier proceso del mismo usuario de Windows
   puede leerla. Proteger el equipo y la cuenta sigue siendo responsabilidad de la persona (T7).
 - Dos `keys init` simultáneos: el almacén no permite «escribir solo si no existe», así que la creación
-  va bajo un bloqueo entre procesos (archivo con `wx` en `%TEMP%`, que es de cada usuario). Solo se
-  retira un bloqueo si su proceso ya no existe, y se hace apartándolo con `rename` y comprobando qué se
-  apartó; si resulta ser el bloqueo de otra ejecución que acababa de tomarlo, no se puede garantizar
-  la exclusión y `keys init` falla sin tocar la clave, con el aviso de qué archivo borrar si no hay
-  otra ejecución en marcha. Si la limpieza tras un fallo no ve su propia clave
-  no borra nada. Quedaría sin cubrir un programa del mismo usuario que escriba la credencial sin
-  usar `jarvis`.
+  va bajo un bloqueo entre procesos (archivo con `wx` en `%TEMP%`, que es de cada usuario). No hay
+  recuperación automática del bloqueo: decidir que está abandonado y retirarlo no se puede hacer sin
+  que dos procesos lleguen a la vez a la misma conclusión y uno borre el bloqueo recién creado por el
+  otro. Si el archivo sigue ahí tras 10 s, `keys init` falla sin tocar el archivo ni la credencial, y
+  la persona lo retira a mano tras cerrar todas las ejecuciones (ver
+  [el simulador](setup/simulador.md)). El coste es una molestia ocasional si un cierre forzado dejó el
+  archivo; a cambio, nunca entran dos ejecuciones. Si la limpieza tras un fallo no ve su propia
+  clave, no borra nada. Queda sin cubrir un programa del mismo usuario que escriba la credencial sin
+  usar `jarvis`, o que borre el bloqueo.
 - Perder la clave deja los datos ilegibles. Es el borrado criptográfico de §8.5, y todavía no hay
   `jarvis keys rotate`.
 - La hora del sistema se da por buena: quien pueda cambiarla puede alargar las vigencias.

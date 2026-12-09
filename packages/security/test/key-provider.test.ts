@@ -1,11 +1,10 @@
-import { mkdtempSync, readFileSync, rmSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { describe, expect, it, vi } from 'vitest';
 
 import { fileLock } from '../src/init-lock.js';
-
 import { KeyUnavailableError, MemoryKeyProvider } from '../src/key-provider.js';
 import {
   WindowsKeyProvider,
@@ -154,40 +153,47 @@ describe('WindowsKeyProvider: escritura ajena durante init', () => {
   });
 });
 
-describe('WindowsKeyProvider: bloqueo abandonado que no se puede recuperar con seguridad', () => {
-  it('init falla con un mensaje claro y no toca la clave', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'jarvis recuperar '));
+describe('WindowsKeyProvider: bloqueo abandonado', () => {
+  it.each([
+    ['sin clave previa', false],
+    ['con una clave ya creada', true],
+  ])('%s: init falla y deja intactos el archivo y la credencial', async (_, withKey) => {
+    const dir = mkdtempSync(join(tmpdir(), 'jarvis abandonado '));
     try {
       const path = join(dir, 'init.lock');
       writeFileSync(path, '999999:viejo');
       const old = new Date(Date.now() - 60_000);
       utimesSync(path, old, old);
-      const vivo = `${process.pid}:vivo`;
+      const lockBefore = statSync(path).mtimeMs;
 
-      const { entry, environment } = fakeWindows();
+      const { entry, environment, provider: setup } = fakeWindows();
+      let key: Buffer | undefined;
+      if (withKey) {
+        await setup.init();
+        key = await setup.getKey();
+      }
+      vi.mocked(entry.getSecret).mockClear();
+      vi.mocked(entry.setSecret).mockClear();
+      vi.mocked(entry.deleteCredential).mockClear();
+
       const provider = new WindowsKeyProvider({
         ...environment,
-        withInitLock: fileLock(path, {
-          pollMs: 5,
-          timeoutMs: 500,
-          isProcessAlive: (pid) => pid === process.pid,
-          // Otro keys init retira el bloqueo abandonado y toma el suyo antes de que lo hagamos.
-          beforeRetire: () => {
-            unlinkSync(path);
-            writeFileSync(path, vivo);
-          },
-        }),
+        withInitLock: fileLock(path, { pollMs: 5, timeoutMs: 100 }),
       });
-
       await expect(provider.init()).rejects.toThrow(
-        /clave maestra no disponible: no se pudo recuperar con seguridad el bloqueo de keys init/,
+        /clave maestra no disponible: otra ejecución de keys init sigue en curso o quedó un bloqueo abandonado/,
       );
-      await expect(provider.init()).rejects.toThrow('no se cambió la clave');
-      // Ni se leyó, ni se escribió, ni se borró nada del almacén.
+
+      // Con el bloqueo ocupado no se llega a abrir la credencial.
       expect(entry.getSecret).not.toHaveBeenCalled();
       expect(entry.setSecret).not.toHaveBeenCalled();
       expect(entry.deleteCredential).not.toHaveBeenCalled();
-      expect(readFileSync(path, 'utf8')).toBe(vivo);
+      // El archivo, igual que estaba.
+      expect(readFileSync(path, 'utf8')).toBe('999999:viejo');
+      expect(statSync(path).mtimeMs).toBe(lockBefore);
+      // La credencial, igual que estaba: la misma clave, o ninguna.
+      if (key) expect(await setup.getKey()).toEqual(key);
+      else await expect(setup.getKey()).rejects.toThrow('falta');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

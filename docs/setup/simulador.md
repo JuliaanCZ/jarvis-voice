@@ -100,11 +100,37 @@ pnpm jarvis simulate --db data\simulador.db
 Escribe algo, sal con `/salir`, vuelve a ejecutar el mismo comando y di `continúa`: el borrador se
 recupera. `keys init` no sobrescribe una clave existente, ni siquiera si lo ejecutas dos veces a la vez: la
 creación se hace bajo un bloqueo (un archivo `jarvis-clave-maestra.lock` en tu carpeta temporal) y la
-segunda ejecución espera y respeta la clave de la primera. Si una ejecución anterior murió y dejó el
-bloqueo, se recupera sola; si no puede hacerlo con seguridad, falla sin tocar la clave y dice qué
-archivo borrar. Para olvidarla, borra la credencial
+segunda ejecución espera y respeta la clave de la primera. Para olvidarla, borra la credencial
 `clave-maestra.jarvis` en el Administrador de credenciales de Windows; los datos cifrados quedan
 ilegibles. La carpeta `data/` no se versiona.
+
+### Si `keys init` dice que el bloqueo sigue ahí
+
+El bloqueo existe solo unos milisegundos mientras se crea la clave. Si otra ejecución lo tiene,
+`keys init` espera hasta 10 s; pasado ese tiempo falla con «otra ejecución de keys init sigue en curso
+o quedó un bloqueo abandonado» y la ruta del archivo. En ese caso **no toca ni el archivo ni la
+credencial**: Jarvis no intenta recuperar un bloqueo por su cuenta, porque no puede saber con
+seguridad que nadie lo esté usando. Casi siempre significa que una ejecución anterior se cerró a la
+fuerza (cerraste la ventana o apagaste el equipo en ese instante). Para retirarlo:
+
+1. Cierra todas las ejecuciones de `keys init` y comprueba que no queda ninguna. Este comando no debe
+   mostrar nada:
+
+   ```powershell
+   Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object CommandLine -match 'keys init'
+   ```
+
+2. Borra el archivo. La ruta exacta viene en el mensaje de error; normalmente es esta:
+
+   ```powershell
+   Remove-Item "$env:TEMP\jarvis-clave-maestra.lock"
+   ```
+
+3. Vuelve a ejecutar `pnpm jarvis keys init --backend dpapi`.
+
+Borrar el archivo no cambia la clave: solo hace falta para que dos ejecuciones no creen la clave a la
+vez. No lo borres mientras haya un `keys init` en marcha: si lo hicieras, dos ejecuciones podrían
+volver a crear la clave a la vez, que es lo que el bloqueo evita.
 
 `keys init` comprueba, con `cmdkey`, que la credencial figura de verdad en el almacén de Windows y no
 en uno en memoria de la librería. Si no, la retira y falla. Estas dos comprobaciones nunca se ejecutan

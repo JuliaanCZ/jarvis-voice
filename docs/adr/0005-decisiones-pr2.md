@@ -47,3 +47,4 @@ afecten al plan. También hay puntos del plan que admiten más de una lectura.
 - `hookTimeout` pasa a 30 s, igual que `testTimeout`: con más procesos de la CLI en paralelo, el
   `beforeAll` de las reglas de Gitleaks superaba los 10 s por defecto.
 - `test/no-network.test.ts` comprueba que ningún paquete importa módulos de red.
+- `keys init` crea la clave bajo un bloqueo de archivo en `%TEMP%`, sin recuperación automática: si queda uno abandonado, falla sin tocar nada y la persona lo borra a mano (ver la guía del simulador).

@@ -1,4 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import {
   existsSync,
   mkdirSync,
@@ -6,6 +7,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   unlinkSync,
   utimesSync,
   writeFileSync,
@@ -118,31 +120,6 @@ describe('fileLock', () => {
     expect(readFileSync(path, 'utf8')).toBe(`${process.pid}:ajeno`);
   });
 
-  it('retira un bloqueo cuyo proceso ya no existe', async () => {
-    const path = lockPath('abandonado');
-    writeFileSync(path, '999999:viejo');
-    const withLock = fileLock(path, {
-      timeoutMs: 500,
-      pollMs: 5,
-      isProcessAlive: (pid) => pid !== 999999,
-    });
-    await expect(withLock(async () => 'ok')).resolves.toBe('ok');
-  });
-
-  it('no retira un bloqueo de un proceso vivo ni uno recién creado y vacío', async () => {
-    const vivo = lockPath('vivo');
-    writeFileSync(vivo, '4242:vivo');
-    await expect(
-      fileLock(vivo, { timeoutMs: 60, pollMs: 5, isProcessAlive: () => true })(async () => 1),
-    ).rejects.toThrow('sigue en curso');
-
-    const vacio = lockPath('vacio');
-    writeFileSync(vacio, '');
-    await expect(fileLock(vacio, { timeoutMs: 60, pollMs: 5 })(async () => 1)).rejects.toThrow(
-      'sigue en curso',
-    );
-  });
-
   it('no puede crear el bloqueo: falla con un error de la clave maestra', async () => {
     const withLock = fileLock(join(dir, 'no-existe', 'x.lock'), { timeoutMs: 50 });
     mkdirSync(join(dir, 'otra'), { recursive: true });
@@ -150,80 +127,57 @@ describe('fileLock', () => {
   });
 });
 
-/** Un PID que existió y ya terminó: su bloqueo está abandonado. */
+/** Un PID que existió y ya terminó: su bloqueo quedó abandonado. */
 function deadPid(): number {
-  const result = spawnSync(process.execPath, ['-e', ''], { windowsHide: true });
-  return result.pid;
+  return spawnSync(process.execPath, ['-e', ''], { windowsHide: true }).pid;
 }
 
-/** Deja un bloqueo abandonado, con una fecha vieja para que no se confunda con uno recién creado. */
-function abandonedLock(path: string, pid = deadPid()): string {
-  const content = `${pid}:viejo`;
-  writeFileSync(path, content);
-  const old = new Date(Date.now() - 60_000);
-  utimesSync(path, old, old);
-  return content;
-}
+describe('un bloqueo abandonado no se toca', () => {
+  const contents: [string, () => string][] = [
+    ['de un proceso que ya terminó', () => `${deadPid()}:viejo`],
+    ['de un proceso que sigue vivo', () => `${process.pid}:vivo`],
+    ['vacío', () => ''],
+    ['con contenido ilegible', () => 'basura'],
+  ];
 
-const leftovers = (path: string) =>
-  readdirSync(dir).filter((name) => name.startsWith(`${basename(path)}.retirado-`));
-
-describe('recuperación del bloqueo abandonado', () => {
-  it('retira el abandonado, entra y no deja restos', async () => {
-    const path = join(dir, 'rec-normal.lock');
-    abandonedLock(path);
-    await expect(fileLock(path, { pollMs: 5 })(async () => 'ok')).resolves.toBe('ok');
-    expect(existsSync(path)).toBe(false);
-    expect(leftovers(path)).toEqual([]);
-  });
-
-  it('si otro proceso toma el bloqueo justo antes de retirarlo, no entra y lo devuelve', async () => {
-    const path = join(dir, 'rec-hueco.lock');
-    abandonedLock(path, 999_999);
-    const vivo = `${process.pid}:vivo`;
+  it.each(contents)('%s: espera el límite, falla y deja el archivo intacto', async (_, make) => {
+    const path = join(dir, `abandonado-${randomBytes(4).toString('hex')}.lock`);
+    const content = make();
+    writeFileSync(path, content);
+    // Vieja de hace un minuto: ni la antigüedad ni el proceso cambian lo que se hace.
+    const old = new Date(Date.now() - 60_000);
+    utimesSync(path, old, old);
+    const before = statSync(path).mtimeMs;
     let ran = false;
-    const withLock = fileLock(path, {
-      pollMs: 5,
-      timeoutMs: 500,
-      isProcessAlive: (pid) => pid === process.pid,
-      // Entre ver el bloqueo abandonado y apartarlo, otro proceso lo retira y crea el suyo.
-      beforeRetire: () => {
-        unlinkSync(path);
-        writeFileSync(path, vivo);
-      },
-    });
-    const attempt = withLock(async () => {
+
+    const started = Date.now();
+    const attempt = fileLock(path, { timeoutMs: 150, pollMs: 10 })(async () => {
       ran = true;
     });
-    await expect(attempt).rejects.toThrow('no se pudo recuperar con seguridad');
     await expect(attempt).rejects.toThrow(KeyUnavailableError);
-    await expect(attempt).rejects.toThrow(path);
+    await expect(attempt).rejects.toThrow('sigue en curso o quedó un bloqueo abandonado');
+    await expect(attempt).rejects.toThrow(`borra ${path} a mano`);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(100);
+
     expect(ran).toBe(false);
-    // El bloqueo del otro proceso sigue en su sitio, intacto, y no quedan archivos sueltos.
-    expect(readFileSync(path, 'utf8')).toBe(vivo);
-    expect(leftovers(path)).toEqual([]);
+    expect(readFileSync(path, 'utf8')).toBe(content);
+    expect(statSync(path).mtimeMs).toBe(before);
+    // Ni se movió ni se dejaron copias: el único archivo con ese nombre es el mismo.
+    expect(readdirSync(dir).filter((name) => name.startsWith(basename(path)))).toEqual([
+      basename(path),
+    ]);
   });
 
-  it('el aviso de que sigue en curso dice qué archivo borrar', async () => {
-    const path = join(dir, 'rec-aviso.lock');
-    writeFileSync(path, `${process.pid}:ajeno`);
+  it('cuando la persona lo retira a mano, el siguiente init entra', async () => {
+    const path = join(dir, 'retirado-a-mano.lock');
+    writeFileSync(path, `${deadPid()}:viejo`);
     await expect(fileLock(path, { timeoutMs: 50, pollMs: 5 })(async () => 1)).rejects.toThrow(
-      `borra ${path}`,
+      'sigue en curso',
     );
-  });
-
-  it('dos procesos recuperan a la vez el mismo bloqueo abandonado: nunca entran los dos', async () => {
-    const path = join(dir, 'rec-carrera.lock');
-    abandonedLock(path);
-    const { outcomes, events } = await race('rec-carrera', path);
-    // Uno puede rendirse con el aviso claro, pero nunca hay dos escrituras ni un borrado.
-    for (const outcome of outcomes) {
-      if (outcome.error) expect(outcome.error).toMatch(/no se pudo recuperar con seguridad/);
-    }
-    expect(outcomes.some((o) => o.resultado)).toBe(true);
-    expect(events.filter((e) => e === 'escribe')).toHaveLength(1);
-    expect(events).not.toContain('borra');
+    unlinkSync(path);
+    await expect(fileLock(path, { timeoutMs: 50, pollMs: 5 })(async () => 'ok')).resolves.toBe(
+      'ok',
+    );
     expect(existsSync(path)).toBe(false);
-    expect(leftovers(path)).toEqual([]);
-  }, 60_000);
+  });
 });
