@@ -57,9 +57,17 @@ texto.
 | `/tarde <frase>`               | La frase llega con 7 s de retraso y no hace nada                |
 | `/repetir`                     | Repetir la última solicitud con el mismo ID                     |
 
-Para ver las épocas: `listo, procesa`, luego `/pausar`, `/reiniciar` y `/inicio`. El pedido ya no se
-envía solo: Jarvis lo lee y pide un nuevo «listo, procesa». Repítelo con `/reanudar` y habrá un solo
-envío.
+Para ver las épocas, escribe en este orden (pausar primero: si no, el trabajo se ejecuta al instante):
+
+1. `/pausar`
+2. `organizar algo`
+3. `listo, procesa` (el trabajo queda en cola; `/estado` lo muestra como `en_cola`)
+4. `/reiniciar` y `/inicio` (Jarvis avisa de que el pedido no se envió)
+5. `continúa`, que lee el pedido y pregunta «¿lo envío?»
+6. `listo, procesa` y `/reanudar`: se envía el mismo trabajo, una sola vez
+
+Si en el paso 5 dices `listo, procesa` sin `continúa`, Jarvis solo lee el pedido: la pregunta vigente
+tiene que existir para esta época.
 
 ## El guion de demostración
 
