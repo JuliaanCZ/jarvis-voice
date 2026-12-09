@@ -1,0 +1,13 @@
+node_modules/
+dist/
+coverage/
+build/
+.tools/
+
+# La configuración real nunca se versiona
+jarvis.config.yaml
+calibration.json
+data/
+
+.env*
+*.local.*

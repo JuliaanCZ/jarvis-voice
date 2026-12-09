@@ -1,0 +1,8 @@
+packages:
+  - packages/*
+  - apps/*
+
+# Ninguna dependencia ejecuta scripts de instalación propios.
+ignoredBuiltDependencies:
+  - esbuild
+  - lefthook

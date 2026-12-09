@@ -1,0 +1,9 @@
+{
+  "name": "@jarvis/cli",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@jarvis/config": "workspace:*"
+  }
+}
