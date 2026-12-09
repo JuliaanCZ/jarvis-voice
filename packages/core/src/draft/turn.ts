@@ -29,6 +29,7 @@ import {
   type ReadingDenial,
 } from '../calendar/index.js';
 import type { AuditEvent, StoreTransaction } from '../store/port.js';
+import type { Action } from '../outbox/action.js';
 import { eventId } from '../outbox/ids.js';
 import { AI_AUTHORIZATION_TTL_MS } from '../runtime/authorization.js';
 import type { CoreDependencies, Runtime } from '../runtime/runtime.js';
@@ -264,6 +265,11 @@ class Turn {
         timeZone: this.options.timeZone,
       }).format(job.authorizedAt);
 
+    // Lo aprobado que no llegó al calendario se vuelve a leer: solo una confirmación nueva, en
+    // esta sesión y época, puede guardarlo (misma propuesta, mismo identificador de evento).
+    const unsaved = this.#unsavedActions();
+    if (unsaved.length > 0) return this.#offerUnsaved(unsaved);
+
     const parts = [replies.greeting];
     const open = this.#openDraft();
     const waiting = this.#waitingJob();
@@ -359,6 +365,46 @@ class Turn {
     if (!capture) return undefined;
     const draft = this.#focus();
     return !draft || capture.updatedAt >= draft.updatedAt ? capture : undefined;
+  }
+
+  /** Acciones aprobadas que esperan otra aprobación y todavía tienen contenido que leer. */
+  #unsavedActions(): { action: Action; payload: EventPayload }[] {
+    const inCapture = new Set(
+      this.#openCapture()?.items.flatMap((item) => (item.fixed ? [item.fixed.proposalId] : [])) ??
+        [],
+    );
+    return this.tx.listActions(this.owner).flatMap((action) => {
+      const payload = this.tx.getProposal(action.proposalId)?.payload;
+      return action.status === 'requiere_aprobacion' && payload && !inCapture.has(action.proposalId)
+        ? [{ action, payload }]
+        : [];
+    });
+  }
+
+  #offerUnsaved(unsaved: { action: Action; payload: EventPayload }[]): Salida {
+    const now = this.context.now;
+    const open = this.#openCapture();
+    const base: Capture = open ?? {
+      id: this.deps.newId('c'),
+      owner: this.owner,
+      status: 'abierta',
+      version: 0,
+      items: [],
+      prompt: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+    if (!open) this.#audit('captura_abierta', null, null);
+    const fixed: CaptureItem[] = unsaved.map(({ action, payload }) => ({
+      id: this.deps.newId('i'),
+      kind: payload.tipo,
+      fixed: { proposalId: action.proposalId, payload },
+    }));
+    return this.#settle(
+      { ...base, items: [...base.items, ...fixed], version: base.version + 1, updatedAt: now },
+      `${replies.greeting} ${replies.unsavedNotice(unsaved.length)}`,
+      'read',
+    );
   }
 
   /** Entregas ya propuestas, de la más reciente a la más antigua, a las que se puede vincular un bloque. */
@@ -760,6 +806,19 @@ class Turn {
     if (capture && currentCapturePrompt(capture, 'confirmar_descarte', this.context)) {
       this.tx.saveCapture({ ...capture, status: 'descartada', items: [], prompt: null });
       this.#audit('captura_descartada', null, null);
+      // Lo que la persona descarta no se vuelve a ofrecer.
+      for (const item of capture.items) {
+        const action = item.fixed && this.tx.getActionByProposal(item.fixed.proposalId);
+        if (action && action.status === 'requiere_aprobacion') {
+          this.tx.updateAction({
+            ...action,
+            status: 'fallida',
+            errorCode: 'descartada',
+            updatedAt: this.context.now,
+          });
+          this.#audit('accion_fallida', null, null, 'descartada', action.proposalId);
+        }
+      }
       return say(replies.discardedCapture, { tipo: 'captura_descartada' });
     }
     const draft = this.#activeDraft();

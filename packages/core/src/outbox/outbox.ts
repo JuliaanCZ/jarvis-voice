@@ -46,6 +46,14 @@ export type Lookup =
   | { kind: 'conflicto' }
   | { kind: 'incierto' };
 
+/** Qué estado deja cada respuesta del calendario; sin entrada, no se puede concluir nada. */
+const RECONCILED: Partial<Record<Lookup['kind'], { status: ActionStatus; code: string | null }>> = {
+  hecha: { status: 'hecha', code: null },
+  cancelada: { status: 'cancelada_por_usuario', code: null },
+  conflicto: { status: 'fallida', code: 'id_en_uso' },
+  ausente: { status: 'requiere_aprobacion', code: 'no_ocurrio' },
+};
+
 export class Outbox {
   readonly #maxAttempts: number;
 
@@ -63,7 +71,7 @@ export class Outbox {
    * antigua a la más reciente. Devuelve cuántas llegaron a hablar con el calendario.
    */
   async procesar(): Promise<number> {
-    await this.runtime.tick();
+    await this.reconciliar();
     const ids = await this.deps.store.transaction((tx) =>
       tx
         .listActions()
@@ -73,6 +81,77 @@ export class Outbox {
     let contacted = 0;
     for (const id of ids) if (await this.#attempt(id)) contacted += 1;
     return contacted;
+  }
+
+  /**
+   * Reconciliación (§5.4.1): lo que pudo haberse hecho en otra época, o con un resultado que
+   * nunca se supo, se verifica en el calendario y NO se ejecuta. Es de solo lectura: ninguna
+   * autorización vieja produce una escritura.
+   *
+   * - `hecha` si el evento está con el hash de la propuesta;
+   * - `cancelada_por_usuario` si está cancelado (nunca se recrea);
+   * - `fallida` si el identificador es de otro contenido;
+   * - `requiere_aprobacion` si no existe: pide otra aprobación sobre la misma propuesta e ID.
+   *
+   * Si el calendario no responde, nada cambia y se vuelve a intentar la verificación.
+   */
+  async reconciliar(): Promise<number> {
+    await this.runtime.tick();
+    const { store } = this.deps;
+    const targets = await store.transaction((tx) => {
+      const epoch = tx.currentEpoch()!.id;
+      return tx
+        .listActions()
+        .filter((action) => this.#unverified(tx, action, epoch))
+        .map((action) => ({ id: action.id, status: action.status }));
+    });
+    let resolved = 0;
+    for (const { id, status } of targets) {
+      const snapshot = await store.transaction((tx) => {
+        const action = tx.getAction(id)!;
+        return { action, proposal: tx.getProposal(action.proposalId)! };
+      });
+      const found = await this.lookup(snapshot.action, snapshot.proposal);
+      const verdict = RECONCILED[found.kind];
+      if (!verdict) {
+        // Sin respuesta del calendario: una acción dudosa sigue dudosa; una pendiente no cambia.
+        if (status !== 'pendiente') {
+          await this.#resolve(id, status, 'incierta', 'sin_red');
+        }
+        continue;
+      }
+      if (await this.#resolve(id, status, verdict.status, verdict.code)) resolved += 1;
+    }
+    return resolved;
+  }
+
+  /** Lo que ya no se puede dar por bueno sin mirar el calendario. */
+  #unverified(tx: StoreTransaction, action: Action, epoch: string): boolean {
+    switch (action.status) {
+      case 'en_vuelo':
+        return action.epoch !== epoch;
+      case 'incierta':
+        return action.epoch !== epoch || action.retryAt === null;
+      case 'pendiente':
+        return tx.getApproval(action.approvalId)?.epoch !== epoch;
+      default:
+        return false;
+    }
+  }
+
+  /** Cambia el estado solo si nadie más lo cambió desde que se leyó. */
+  async #resolve(
+    actionId: string,
+    from: ActionStatus,
+    status: ActionStatus,
+    code: string | null,
+  ): Promise<boolean> {
+    return this.deps.store.transaction((tx) => {
+      const current = tx.getAction(actionId);
+      if (!current || current.status !== from) return false;
+      this.#move(tx, current, status, code, null);
+      return true;
+    });
   }
 
   #due(action: Action, now: number): boolean {

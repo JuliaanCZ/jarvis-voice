@@ -162,26 +162,25 @@ describe('una autorización que no vale no escribe nada (SEC-RET-04)', () => {
     expect(calendar.all()).toEqual([]);
   });
 
-  it('tras un cambio de época (suspensión) no ejecuta la aprobación de antes', async () => {
+  it.each([
+    ['una suspensión del equipo', (h: Harness) => h.jump(31_000)],
+    ['reiniciar el proceso', (h: Harness) => h.restart()],
+    [
+      'dos fallos de red en un minuto',
+      async (h: Harness) => {
+        await h.runtime.falloDeRed();
+        await h.runtime.falloDeRed();
+      },
+    ],
+  ])('tras %s no ejecuta la aprobación de antes: solo mira el calendario', async (_, change) => {
     const { h, calendar, calls, outbox, status } = await setup();
-    await h.jump(31_000);
+    await change(h);
     await outbox().procesar();
     expect(await status()).toMatchObject({
       status: 'requiere_aprobacion',
-      errorCode: 'otra_epoca',
+      errorCode: 'no_ocurrio',
     });
-    expect(calls).toEqual({ insert: 0, get: 0 });
-    expect(calendar.all()).toEqual([]);
-  });
-
-  it('tras reiniciar el proceso tampoco', async () => {
-    const { h, calendar, outbox, status } = await setup();
-    await h.restart();
-    await outbox().procesar();
-    expect(await status()).toMatchObject({
-      status: 'requiere_aprobacion',
-      errorCode: 'otra_epoca',
-    });
+    expect(calls).toEqual({ insert: 0, get: 1 });
     expect(calendar.all()).toEqual([]);
   });
 
@@ -315,5 +314,263 @@ describe('identificador ya usado (SEC-RET-07)', () => {
     await outbox().procesar();
     expect(await status()).toMatchObject({ status: 'fallida', errorCode: 'id_en_uso' });
     expect(calendar.all()[0]!.properties['jv_hash']).toBe('otro-hash');
+  });
+});
+
+describe('reconciliación por época (SEC-RET-01, 02 y 04)', () => {
+  /** Lo que queda en la base si el proceso muere con la acción en vuelo. */
+  const crashed = async (h: Harness, status: 'en_vuelo' | 'incierta' = 'en_vuelo') =>
+    h.store.transaction((tx) => {
+      const action = tx.listActions()[0]!;
+      tx.updateAction({ ...action, status, attempts: 1, epoch: 'epoca-muerta' });
+      tx.updateApproval({ ...tx.getApproval(action.approvalId)!, consumedAt: h.clock.now() });
+    });
+
+  it('SEC-RET-01: cayó tras insertar y antes de confirmar; queda hecha y sin duplicado', async () => {
+    const { h, calendar, calls, outbox, status } = await setup();
+    await outbox().procesar();
+    // El evento está en el calendario, pero la base nunca se enteró.
+    await h.store.transaction((tx) =>
+      tx.updateAction({ ...tx.listActions()[0]!, status: 'en_vuelo' }),
+    );
+    await h.restart();
+    expect(await outbox().reconciliar()).toBe(1);
+    expect(await status()).toMatchObject({ status: 'hecha' });
+    expect(calendar.all()).toHaveLength(1);
+    expect(calls.insert).toBe(1);
+  });
+
+  it('SEC-RET-01: la respuesta se perdió y el proceso se reinició; no se duplica', async () => {
+    const { h, calendar, calls, outbox, status } = await setup((c) => c.inject('after_insert'));
+    await outbox().procesar();
+    await h.restart();
+    await outbox().procesar();
+    expect(await status()).toMatchObject({ status: 'hecha' });
+    expect(calendar.all()).toHaveLength(1);
+    expect(calls.insert).toBe(1);
+  });
+
+  it('SEC-RET-02: si el evento no existe pide una aprobación nueva y no ejecuta nada', async () => {
+    const { h, calendar, calls, outbox, status } = await setup();
+    await crashed(h);
+    await h.restart();
+    await outbox().procesar();
+    expect(await status()).toMatchObject({
+      status: 'requiere_aprobacion',
+      errorCode: 'no_ocurrio',
+    });
+    expect(calls).toEqual({ insert: 0, get: 1 });
+    expect(calendar.all()).toEqual([]);
+    // Y sigue sin ejecutarse por más que pase el tiempo.
+    await h.wait(60_000);
+    expect(await outbox().procesar()).toBe(0);
+    expect(calls.insert).toBe(0);
+  });
+
+  it('una acción incierta de otra época sin evento tampoco se reintenta sola', async () => {
+    const { h, calendar, calls, outbox, status } = await setup();
+    await crashed(h, 'incierta');
+    await h.restart();
+    await outbox().procesar();
+    expect(await status()).toMatchObject({ status: 'requiere_aprobacion' });
+    expect(calls.insert).toBe(0);
+    expect(calendar.all()).toEqual([]);
+  });
+
+  it('un evento cancelado por la persona se reconoce y no se recrea', async () => {
+    const { h, calendar, calls, outbox, status } = await setup();
+    await outbox().procesar();
+    const { eventId: id } = await status();
+    calendar.cancel(CALENDAR, id);
+    await h.store.transaction((tx) =>
+      tx.updateAction({ ...tx.listActions()[0]!, status: 'en_vuelo' }),
+    );
+    await h.restart();
+    await outbox().procesar();
+    expect(await status()).toMatchObject({ status: 'cancelada_por_usuario' });
+    expect(calls.insert).toBe(1);
+    expect(await calendar.list(CALENDAR)).toEqual([]);
+    // Ni se ofrece de nuevo al abrir la sesión.
+    expect(await h.open()).toBe('Hola. ¿Qué necesitas?');
+  });
+
+  it('el identificador de otro contenido no se toca', async () => {
+    const { h, calendar, outbox, status } = await setup();
+    await crashed(h);
+    const [proposal] = await h.proposals();
+    await calendar.insert(
+      CALENDAR,
+      toCalendarEvent(CALENDAR, proposal!.payload!, {
+        eventId: (await status()).eventId,
+        proposalId: proposal!.id,
+        payloadHash: 'otro',
+        dedupe: proposal!.dedupeKey,
+        deliveryReminders: [],
+      }),
+    );
+    await h.restart();
+    await outbox().procesar();
+    expect(await status()).toMatchObject({ status: 'fallida', errorCode: 'id_en_uso' });
+  });
+
+  it('sin red la verificación no concluye nada y no escribe; al volver, se resuelve', async () => {
+    const { h, calendar, calls, outbox, status } = await setup();
+    await crashed(h);
+    await h.restart();
+    calendar.inject('network_down', { operations: ['get'] });
+    await outbox().procesar();
+    expect(await status()).toMatchObject({
+      status: 'incierta',
+      errorCode: 'sin_red',
+      retryAt: null,
+    });
+    expect(calls.insert).toBe(0);
+
+    calendar.clearFaults();
+    await outbox().procesar();
+    expect(await status()).toMatchObject({ status: 'requiere_aprobacion' });
+    expect(calls.insert).toBe(0);
+  });
+
+  it('una pendiente que no se pudo verificar sigue pendiente, sin ejecutarse', async () => {
+    const { h, calendar, calls, outbox, status } = await setup();
+    await h.restart();
+    calendar.inject('network_down', { operations: ['get'] });
+    await outbox().reconciliar();
+    expect(await status()).toMatchObject({ status: 'pendiente' });
+    expect(calls.insert).toBe(0);
+  });
+
+  it('la caída de red que cambia la época deja la acción para una nueva aprobación', async () => {
+    const { h, calendar, calls, outbox, status } = await setup();
+    calendar.inject('network_down', { operations: ['insert', 'get'] });
+    await outbox().procesar();
+    await h.wait(2_000);
+    await outbox().procesar();
+    calendar.clearFaults();
+    await h.wait(5_000);
+    await outbox().procesar();
+    await outbox().procesar();
+    expect(calendar.all()).toEqual([]);
+    expect(calls.insert).toBeLessThanOrEqual(2);
+    expect(['requiere_aprobacion', 'incierta']).toContain((await status()).status);
+  });
+
+  it('solo lee: la reconciliación no cambia lo que otra época dejó hecho', async () => {
+    const { h, outbox, status } = await setup();
+    await outbox().procesar();
+    const before = await status();
+    await h.restart();
+    expect(await outbox().reconciliar()).toBe(0);
+    expect(await status()).toEqual(before);
+  });
+});
+
+describe('reaprobación por voz: misma propuesta, mismo identificador (SEC-RET-07)', () => {
+  /** El proceso se reinicia antes de que la cola trabaje: la aprobación quedó vieja. */
+  async function stale() {
+    const ctx = await setup();
+    await ctx.h.restart();
+    await ctx.outbox().procesar();
+    expect((await ctx.status()).status).toBe('requiere_aprobacion');
+    return ctx;
+  }
+
+  it('al abrir la sesión se lee de nuevo lo que no llegó y no se guarda nada solo', async () => {
+    const { h, calendar, calls } = await stale();
+    expect(await h.open()).toBe(
+      'Hola. Lo que aprobaste antes no llegó al calendario. ' +
+        'Entrega «informe mensual»: vence el martes 22 de diciembre de 2026 a las 20:00, ' +
+        'hora de Guayaquil, en el calendario simulado «Jarvis Pruebas». ' +
+        'Para guardarla di «sí, guárdalo».',
+    );
+    expect(calls.insert).toBe(0);
+    expect(calendar.all()).toEqual([]);
+    expect((await h.approvals()).length).toBe(1);
+  });
+
+  it('«sí, guárdalo» crea una aprobación nueva sobre la misma propuesta y el mismo ID', async () => {
+    const { h, calendar, outbox, status } = await stale();
+    const before = await status();
+    await h.open();
+    const output = await h.send({ texto: 'sí, guárdalo' });
+    expect(output.respuesta).toBe('Guardada.');
+    expect(output.efectos).toEqual([
+      { tipo: 'evento_aprobado', propuesta: before.proposalId, reaprobado: true },
+    ]);
+
+    const actions = await h.actions();
+    expect(actions).toHaveLength(1);
+    expect(actions[0]).toMatchObject({
+      id: before.id,
+      proposalId: before.proposalId,
+      eventId: before.eventId,
+      status: 'pendiente',
+      attempts: 0,
+      errorCode: null,
+    });
+    expect(actions[0]!.approvalId).not.toBe(before.approvalId);
+    expect(await h.proposals()).toHaveLength(1);
+    expect(await h.approvals()).toHaveLength(2);
+
+    await outbox().procesar();
+    expect(calendar.all().map((e) => e.id)).toEqual([before.eventId]);
+    expect(await status()).toMatchObject({ status: 'hecha' });
+  });
+
+  it('la confirmación vieja (de antes de la desconexión) no sirve: hay que leer de nuevo', async () => {
+    const { h, outbox, status } = await stale();
+    await h.open();
+    await h.restart();
+    const reply = await h.say('sí, guárdalo');
+    expect(reply).toContain('Esa lectura ya venció.');
+    expect((await status()).status).toBe('requiere_aprobacion');
+    await outbox().procesar();
+    expect((await status()).status).toBe('requiere_aprobacion');
+  });
+
+  it('descartar lo que no llegó lo cierra y no se vuelve a ofrecer', async () => {
+    const { h, status } = await stale();
+    await h.open();
+    await h.say('descarta la captura');
+    await h.say('sí, descártalo');
+    expect(await status()).toMatchObject({ status: 'fallida', errorCode: 'descartada' });
+    expect(await h.open()).toBe('Hola. ¿Qué necesitas?');
+  });
+
+  it('varias acciones se leen juntas y se aprueban con una sola confirmación', async () => {
+    const { h, outbox } = await setup();
+    await h.dialogue('agrega una prueba', 'química', 'el viernes a las 3 de la tarde', 'una hora');
+    await h.say('sí, guárdalo');
+    await h.restart();
+    await outbox().procesar();
+    expect((await h.actions()).map((a) => a.status)).toEqual([
+      'requiere_aprobacion',
+      'requiere_aprobacion',
+    ]);
+    const reading = await h.open();
+    expect(reading).toMatch(/^Hola\. 2 cosas que aprobaste antes no llegaron al calendario\./);
+    expect(reading).toMatch(/1\. Entrega «informe mensual»[^]*2\. Prueba «química»/);
+    expect(await h.say('sí, guárdalo')).toBe('Guardadas.');
+    await outbox().procesar();
+    expect((await h.actions()).map((a) => a.status)).toEqual(['hecha', 'hecha']);
+  });
+
+  it('no se mezcla con lo que la persona venía capturando', async () => {
+    const { h } = await stale();
+    await h.say('agrega una prueba');
+    await h.say('química');
+    await h.say('cancela');
+    const reading = await h.open();
+    expect(reading).toContain('Entrega «informe mensual»');
+    expect(reading).toContain('Quedan sin completar y no se guardan ahora: Prueba «química».');
+  });
+
+  it('con la propuesta ya sin contenido (purgada) no se ofrece', async () => {
+    const { h } = await stale();
+    await h.store.transaction((tx) =>
+      tx.updateProposal({ ...tx.listProposals()[0]!, payload: null }),
+    );
+    expect(await h.open()).toBe('Hola. ¿Qué necesitas?');
   });
 });

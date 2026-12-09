@@ -97,6 +97,10 @@ export const replies = {
     'Di «continúa» para revisarlo.',
   pendingAfterDraft: (name: string, time: string) =>
     `También queda sin enviar tu pedido a ${name} de las ${time}.`,
+  unsavedNotice: (count: number) =>
+    count === 1
+      ? 'Lo que aprobaste antes no llegó al calendario.'
+      : `${count} cosas que aprobaste antes no llegaron al calendario.`,
   openCaptureNotice: 'Tienes un evento de calendario a medias; di «continúa» para retomarlo.',
   interruptedNotice: (name: string, time: string) =>
     `Tu pedido a ${name} de las ${time} quedó interrumpido. Para otro intento, di «reintenta».`,
