@@ -61,7 +61,7 @@ export async function withStorage<T>(
   provider: MemoryKeyProvider,
   use: (storage: Awaited<ReturnType<typeof openStorage>>) => Promise<T>,
 ): Promise<T> {
-  const { config } = loadConfigFile(file, { strict: true });
+  const { config } = loadConfigFile(file);
   if (!config) throw new Error('configuración de prueba inválida');
   const storage = await openStorage(config, db, provider);
   try {

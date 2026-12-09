@@ -12,7 +12,9 @@ import {
 } from '@jarvis/core';
 
 import { answer, type Turno } from './answer.js';
+import type { CalibrationSession } from './calibration.js';
 import { personIdOf, userIdOf, type AlexaEnvelope } from './envelope.js';
+import { BUILT_IN_TEXT } from './translate.js';
 import { parsePairingCode } from './pairing-code.js';
 import { ending, listening, silent, type AlexaResponse } from './respond.js';
 import { DICTATION_INTENT, DICTATION_SLOT } from './respond.js';
@@ -22,6 +24,11 @@ export const SUPPORTED_LOCALE = 'es-US';
 export const UNKNOWN_IDENTITY =
   'Esta skill todavía no está emparejada con este dispositivo. Si estás emparejando, dime el código de cuatro dígitos.';
 export const PAIRED = 'Listo. Este dispositivo quedó emparejado con Jarvis.';
+export const CALIBRATION_GREETING =
+  'Modo de calibración. Dime la frase de prueba; solo repito lo que recibo.';
+export const CALIBRATION_NO_TARGET =
+  'Todavía no elegiste qué probar en la terminal. No guardé nada.';
+export const CALIBRATION_OVER = 'El modo de calibración terminó. Arranca el gateway operativo.';
 export const WRONG_LOCALE = 'Jarvis solo funciona en español de Estados Unidos.';
 
 export interface AlexaServiceDeps {
@@ -31,6 +38,11 @@ export interface AlexaServiceDeps {
   newId(kind: string): string;
   /** El núcleo: aquí no se decide nada, solo se le pasa lo que dijo una identidad emparejada. */
   turno: Turno;
+  /**
+   * El modo temporal de arranque: mantiene las verificaciones de identidad, permite emparejar y
+   * medir frases, y nada más. En este modo `turno` nunca se llama.
+   */
+  calibration?: { session: CalibrationSession; expiresAt: number };
 }
 
 const dictatedText = (envelope: AlexaEnvelope): string | undefined => {
@@ -94,11 +106,32 @@ export class AlexaService {
     return outcome.ok ? ending(PAIRED) : listening(UNKNOWN_IDENTITY);
   }
 
+  /** Lo único que hace una identidad emparejada en el modo de arranque: medir una frase. */
+  protected measure(
+    envelope: AlexaEnvelope,
+    calibration: NonNullable<AlexaServiceDeps['calibration']>,
+  ): AlexaResponse {
+    const { request } = envelope;
+    if (this.deps.clock.now() >= calibration.expiresAt) return ending(CALIBRATION_OVER);
+    if (request.type === 'SessionEndedRequest') return silent();
+    if (request.type === 'LaunchRequest') return listening(CALIBRATION_GREETING);
+    const { name, slots } = request.intent;
+    const received =
+      name === DICTATION_INTENT ? slots?.[DICTATION_SLOT]?.value : BUILT_IN_TEXT[name];
+    const recorded = calibration.session.record(name, received ?? '');
+    if (!recorded) return listening(CALIBRATION_NO_TARGET);
+    const label = name.replace(/^AMAZON\./, '').replace(/Intent$/, '');
+    const text = recorded.sample.heard;
+    return listening(`Recibí ${label} con el texto: ${text === '' ? 'nada' : text}.`);
+  }
+
   async handle(envelope: AlexaEnvelope): Promise<AlexaResponse> {
     const identity = await this.identityOf(envelope);
     if (!identity) return this.stranger(envelope);
     if (envelope.request.locale !== SUPPORTED_LOCALE) return ending(WRONG_LOCALE);
     await this.notePerson(identity, envelope);
+    const { calibration } = this.deps;
+    if (calibration) return this.measure(envelope, calibration);
     return answer(envelope, this.deps.turno);
   }
 }

@@ -1,5 +1,6 @@
 import { execSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { createInterface } from 'node:readline';
 import { parseArgs } from 'node:util';
 
 import { KeyUnavailableError } from '@jarvis/security';
@@ -8,7 +9,8 @@ import { calendarList } from './commands/calendar-list.js';
 import { configValidate, type Output } from './commands/config-validate.js';
 import { runDoctor, type DoctorEnvironment, type MasterKeyStatus } from './commands/doctor.js';
 import { keysInit } from './commands/keys-init.js';
-import { gatewayCommand } from './commands/gateway.js';
+import { calibrateReport, calibrateStart } from './commands/calibrate.js';
+import { gatewayCommand, productionDeps } from './commands/gateway.js';
 import { pairOpen, productionPair, pairRevoke, pairStatus } from './commands/pair.js';
 import { skillRender } from './commands/skill-render.js';
 import { simulateCommand } from './commands/simulate-command.js';
@@ -21,6 +23,8 @@ const USAGE = `uso:
   jarvis calendar list [--db <ruta>]
   jarvis skill render [--file <ruta>] [--out <archivo>]
   jarvis gateway --db <ruta> [--file <ruta>]
+  jarvis calibrate start --db <ruta> [--file <ruta>]
+  jarvis calibrate report [--file <ruta>]
   jarvis pair --db <ruta> [--file <ruta>]
   jarvis pair status --db <ruta> [--file <ruta>]
   jarvis pair revoke --id <identidad> --db <ruta> [--file <ruta>]
@@ -63,6 +67,8 @@ const COMMANDS: Record<string, readonly string[]> = {
   'keys init': ['backend'],
   'skill render': ['file', 'out'],
   gateway: ['file', 'db'],
+  'calibrate start': ['file', 'db'],
+  'calibrate report': ['file'],
   pair: ['file', 'db'],
   'pair status': ['file', 'db'],
   'pair revoke': ['file', 'db', 'id'],
@@ -121,6 +127,16 @@ async function main(argv: string[], output: Output): Promise<number> {
     case 'gateway':
       if (!values.db) return usage();
       return gatewayCommand({ file: values.file ?? 'jarvis.config.yaml', db: values.db }, output);
+    case 'calibrate report':
+      return calibrateReport(values.file ?? 'jarvis.config.yaml', output);
+    case 'calibrate start': {
+      if (!values.db) return usage();
+      const lines = createInterface({ input: process.stdin });
+      return calibrateStart({ file: values.file ?? 'jarvis.config.yaml', db: values.db }, output, {
+        ...productionDeps,
+        lines,
+      });
+    }
     case 'pair':
     case 'pair status':
     case 'pair revoke': {

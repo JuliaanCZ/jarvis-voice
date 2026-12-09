@@ -20,7 +20,7 @@ export type Translation =
   | { kind: 'no_entendido' };
 
 /** Las intenciones integradas se vuelven las frases que el núcleo ya entiende. */
-const BUILT_IN_TEXT: Record<string, string> = {
+export const BUILT_IN_TEXT: Record<string, string> = {
   'AMAZON.CancelIntent': 'cancela',
   'AMAZON.StopIntent': 'cancela',
   'AMAZON.HelpIntent': 'ayuda',
