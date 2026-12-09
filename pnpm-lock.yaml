@@ -66,6 +66,12 @@ importers:
         specifier: workspace:*
         version: link:../../packages/store-sqlite
 
+  packages/calendar-fake:
+    dependencies:
+      '@jarvis/core':
+        specifier: workspace:*
+        version: link:../core
+
   packages/config:
     dependencies:
       yaml:
