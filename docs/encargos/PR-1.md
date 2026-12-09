@@ -170,7 +170,7 @@ testing: { faultInjection: [] }         # opcional
 
 | # | Regla | Mensaje |
 |---|---|---|
-| R1 | La zona está en `Intl.supportedValuesOf('timeZone')` | `zona horaria inválida: <valor>` |
+| R1 | La zona es `UTC` o un nombre IANA con `/` que Node 24 resuelve a `UTC` o a una zona de `Intl.supportedValuesOf('timeZone')`. Los desfases fijos se rechazan | `zona horaria inválida: <valor>` |
 | R2 | El idioma está en `['es-US']` | `idioma no soportado: <valor> (soportados: es-US)` |
 | R3 | Nombre de invocación (§7.2) | Los de §7.2 |
 | R4 | Ninguna clave con forma de secreto tiene un valor que no sea `secret://…` (§7.3). Se evalúa **antes** que el esquema | `posible secreto en <ruta>: usa una referencia secret://` |
@@ -300,7 +300,7 @@ Pasa a minúsculas, quita las tildes con NFD (pero **conserva la ñ**), elimina 
 
 | Job | Pasos |
 |---|---|
-| `verify` (ubuntu-latest) | `actions/checkout` con `persist-credentials: false`; `pnpm/action-setup`; `actions/setup-node` con `node-version-file: .nvmrc` y caché de pnpm; `pnpm install --frozen-lockfile`; `pnpm verify`; `pnpm test:coverage` |
+| `verify` (ubuntu-latest) | `actions/checkout` con `persist-credentials: false`; `pnpm/action-setup`; `actions/setup-node` con `node-version-file: .nvmrc` y caché de pnpm; `pnpm install --frozen-lockfile`; `node scripts/tools/fetch-tool.mjs gitleaks`; `pnpm verify`; `pnpm test:coverage` |
 | `secrets` | checkout con `fetch-depth: 0`; `actions/setup-node`; `node scripts/tools/fetch-tool.mjs gitleaks`; `node scripts/tools/gitleaks.mjs git --redact --config .gitleaks.toml`. Mismo binario y misma suma que en la laptop |
 | `deps` | `node scripts/tools/fetch-tool.mjs osv-scanner`; OSV-Scanner sobre `pnpm-lock.yaml` con la sintaxis de la versión fijada (anótala en el informe) |
 
@@ -317,7 +317,8 @@ Pasa a minúsculas, quita las tildes con NFD (pero **conserva la ñ**), elimina 
 - toda `uses:` termina en `@` seguido de 40 caracteres hexadecimales;
 - el texto no contiene `secrets.` ni `pull_request_target`;
 - existen los jobs `verify`, `secrets` y `deps`;
-- todo checkout lleva `persist-credentials: false`.
+- todo checkout lleva `persist-credentials: false`;
+- `verify` prepara y verifica Gitleaks después de instalar dependencias y antes de ejecutar las pruebas.
 
 ### 7.9 Documentación y plantillas
 
@@ -396,6 +397,8 @@ Si falta el ejecutable, está fuera de `.tools/`, es un enlace o la suma no coin
 | 7 | `ci: herramientas fijadas con SHA-256, workflow con permisos mínimos y prueba de política` | igual (incluye `fetch-tool.test.ts` y `ci-policy.test.ts`) |
 | 8 | `chore(sec): hooks con excepción de creación de main, reglas de gitleaks, SECURITY.md, plantillas y dependabot` | igual (incluye `pre-push-guard.test.ts` y `gitleaks-rules.test.ts`) |
 | 9 | `docs: README, contribución, ADR, modelo de amenazas v0, fuentes, guías y plan` | igual |
+
+La revisión añadió dos commits sobre esa base: `3bc0a88` para R1 y `c4b2904` para preparar Gitleaks en el job `verify`. Los ajustes documentales de revisión pueden quedar en un commit separado.
 
 ## 9. Pruebas obligatorias
 
@@ -499,7 +502,7 @@ pnpm jarvis doctor; $LASTEXITCODE                         # → 0, sin líneas "
 
 # Cada commit pasa por sí solo (instala en cada paso):
 git rebase -x "pnpm install --frozen-lockfile && pnpm verify" main    # sin conflictos ni cambios
-git log --oneline main..HEAD                              # exactamente los 9 commits de §8, en orden
+git log --oneline --reverse main..HEAD                    # 9 commits base, 2 correcciones y ajuste documental si está confirmado
 
 # Secretos e higiene:
 pnpm secrets:scan; $LASTEXITCODE                                      # → 0
@@ -530,7 +533,7 @@ Remove-Item -Recurse -Force $bare, $bare2
 ## 11. Criterios de aceptación
 
 - [ ] Los prerrequisitos de §3 se comprobaron y el repo se creó como indica §4.
-- [ ] `git log --oneline main..HEAD` muestra exactamente los 9 commits de §8, en orden, con Conventional Commits en español.
+- [ ] `git log --oneline --reverse main..HEAD` muestra los 9 commits base seguidos por las dos correcciones de §8 y cualquier ajuste documental de revisión, con Conventional Commits en español.
 - [ ] `git rebase -x "pnpm install --frozen-lockfile && pnpm verify" main` termina sin errores: cada commit compila y pasa sus pruebas.
 - [ ] Todas las pruebas de §9 existen y pasan. La cobertura de `packages/config` es ≥ 90 % de líneas y ramas.
 - [ ] Cada comando de §10 da el resultado indicado.
@@ -542,7 +545,7 @@ Remove-Item -Recurse -Force $bare, $bare2
 - [ ] Gitleaks se ejecuta desde `.tools/` con la versión y la suma de `tools.lock.json`, sin instalación global. Una suma incorrecta impide ejecutarlo. Hook, `pnpm secrets:scan` y CI usan el mismo binario.
 - [ ] El informe incluye el inventario de herramientas opcionales de §14 y ninguna fue necesaria para pasar §10.
 - [ ] Solo se usaron las dependencias de §5, con versiones exactas, y `pnpm-lock.yaml` está versionado.
-- [ ] `docs/PLAN.md` y `docs/encargos/PR-1.md` se agregaron sin cambios: `git diff --no-index "$env:TEMP\jarvis-docs-original" docs` solo muestra archivos nuevos, ninguno modificado.
+- [ ] Los cambios a `docs/PLAN.md` y `docs/encargos/PR-1.md` corresponden a las correcciones autorizadas durante la implementación y a la actualización documental de la revisión. Comprueba el diff de los dos archivos.
 - [ ] Sin remotos, sin push a servidores, sin cuentas creadas, sin software del sistema instalado.
 - [ ] La revisión humana queda pendiente: el agente no integra.
 

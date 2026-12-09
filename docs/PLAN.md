@@ -198,7 +198,7 @@ remote: { tailscaleLogin: …, inboxPort: 7000, gatewayPort: 7001, funnelPort: 8
 ```
 
 Reglas de validación:
-- La zona debe ser IANA válida (`Intl.supportedValuesOf('timeZone')`).
+- La zona debe ser `UTC` o un nombre IANA con `/` que Node 24 resuelva a `UTC` o a una zona de `Intl.supportedValuesOf('timeZone')`. Se admiten alias IANA y se rechazan los desfases fijos.
 - El idioma debe estar en la lista soportada (es-US al inicio).
 - La invocación debe cumplir [H-1].
 - Cada modo exige sus campos.
@@ -865,7 +865,7 @@ El mismo control en la práctica:
 ### 10.5 CI (`.github/workflows/ci.yml`)
 
 - Se ejecuta en PR y en push a `main`, sobre `ubuntu-latest` y, desde PR-2, también `windows-latest` (por los módulos nativos).
-- Pasos: `pnpm install --frozen-lockfile`, lint, tipos, pruebas con cobertura, build, gitleaks, OSV-Scanner y la demo de extremo a extremo.
+- Pasos: `pnpm install --frozen-lockfile`, preparación de Gitleaks en `verify`, lint, tipos, pruebas con cobertura, build y la demo de extremo a extremo. Los jobs `secrets` y `deps` ejecutan por separado el escaneo de secretos y OSV-Scanner.
 - Acciones fijadas por SHA, `permissions: contents: read`, sin secretos. Dependabot para npm y Actions. CodeQL con la configuración por defecto si el repo es público.
 - **Herramientas binarias reproducibles.** Gitleaks y OSV-Scanner no se instalan de forma global. `tools.lock.json` fija la versión, la URL de la release oficial y el SHA-256 de cada plataforma. `node scripts/tools/fetch-tool.mjs <herramienta>` descarga al directorio `.tools/` (ignorado por git), verifica la suma **antes** de extraer y se niega a ejecutar si no coincide. El hook `pre-commit`, `pnpm secrets:scan` y el CI usan el mismo binario. Actualizar una versión es un PR que cambia el lockfile con las sumas oficiales.
 
