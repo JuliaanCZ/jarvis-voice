@@ -26,11 +26,8 @@ import {
   CalendarAuthError,
   CalendarConflictError,
   CalendarError,
-  CalendarNetworkError,
   CalendarRejectedError,
-  CalendarTimeoutError,
   CalendarUncertainError,
-  CalendarWriteRefusedError,
   type CalendarCall,
   type CalendarEvent,
   type CalendarPort,
@@ -38,15 +35,13 @@ import {
   type NewCalendarEvent,
 } from '@jarvis/core';
 
-import { abortable, type AccessTokenSource } from './tokens.js';
-import { TransportAbortError, type HttpResponse, type Transport } from './transport.js';
-
-const API = 'https://www.googleapis.com/calendar/v3';
+import { GoogleApi } from './api.js';
+import type { AccessTokenSource } from './tokens.js';
+import type { HttpResponse, Transport } from './transport.js';
 
 export const PAGE_SIZE = 250;
 /** 40 páginas de 250 son 10 000 eventos: mucho más que un calendario de Jarvis. */
 export const MAX_PAGES = 40;
-export const REQUEST_TIMEOUT_MS = 10_000;
 
 export interface GoogleCalendarOptions {
   transport: Transport;
@@ -58,6 +53,8 @@ export interface GoogleCalendarOptions {
   calendarIds: readonly [string, ...string[]];
   /** Google rechazó con 401 incluso un token recién renovado: la integración debe detenerse. */
   onAuthRequired?: () => void;
+  /** El calendario vinculado ya no existe o no es accesible (404 confirmado). */
+  onDestinationLost?: () => void;
   requestTimeoutMs?: number;
   pageSize?: number;
   maxPages?: number;
@@ -78,9 +75,9 @@ interface Resource {
   items?: unknown;
 }
 
-const RATE_LIMIT_REASONS = ['rateLimitExceeded', 'userRateLimitExceeded', 'quotaExceeded'];
+export const RATE_LIMIT_REASONS = ['rateLimitExceeded', 'userRateLimitExceeded', 'quotaExceeded'];
 
-function reasonsOf(body: string): string[] {
+export function reasonsOf(body: string): string[] {
   try {
     const parsed = JSON.parse(body) as { error?: { errors?: Array<{ reason?: unknown }> } };
     const errors = parsed.error?.errors;
@@ -191,9 +188,18 @@ function parseJson(body: string): Resource {
 export class GoogleCalendar implements CalendarPort {
   readonly backend = 'google';
   readonly #allowed: ReadonlySet<string>;
+  readonly #api: GoogleApi;
 
   constructor(private readonly options: GoogleCalendarOptions) {
     this.#allowed = new Set(options.calendarIds);
+    this.#api = new GoogleApi({
+      transport: options.transport,
+      tokens: options.tokens,
+      ...(options.onAuthRequired ? { onAuthRequired: options.onAuthRequired } : {}),
+      ...(options.requestTimeoutMs === undefined
+        ? {}
+        : { requestTimeoutMs: options.requestTimeoutMs }),
+    });
   }
 
   serves(calendarId: string): boolean {
@@ -213,7 +219,7 @@ export class GoogleCalendar implements CalendarPort {
     call: InsertCall = {},
   ): Promise<CalendarEvent> {
     this.#assertServes(calendarId);
-    const response = await this.#send(
+    const response = await this.#api.send(
       {
         method: 'POST',
         path: `/calendars/${encodeURIComponent(calendarId)}/events`,
@@ -235,7 +241,7 @@ export class GoogleCalendar implements CalendarPort {
     call: CalendarCall = {},
   ): Promise<CalendarEvent | null> {
     this.#assertServes(calendarId);
-    const response = await this.#send(
+    const response = await this.#api.send(
       {
         method: 'GET',
         path: `/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(eventId)}`,
@@ -250,7 +256,7 @@ export class GoogleCalendar implements CalendarPort {
     if (response.status !== 404) throw this.#failure(response);
     // 404 también significa «ese calendario no es accesible»: la ausencia del evento solo se
     // confirma si el calendario sí responde.
-    const calendar = await this.#send(
+    const calendar = await this.#api.send(
       { method: 'GET', path: `/calendars/${encodeURIComponent(calendarId)}` },
       call,
     );
@@ -286,7 +292,7 @@ export class GoogleCalendar implements CalendarPort {
     const events: CalendarEvent[] = [];
     let pageToken: string | undefined;
     for (let page = 0; page < (this.options.maxPages ?? MAX_PAGES); page += 1) {
-      const response = await this.#send(
+      const response = await this.#api.send(
         {
           method: 'GET',
           path: `/calendars/${encodeURIComponent(calendarId)}/events`,
@@ -318,70 +324,10 @@ export class GoogleCalendar implements CalendarPort {
   }
 
   #failure(response: HttpResponse): CalendarError {
-    return classify(response.status, reasonsOf(response.body));
-  }
-
-  /**
-   * Una llamada con el token de acceso, el plazo propio y la señal de quien llama. Un 401 renueva
-   * el token y repite una vez: Google no procesó la solicitud, y la comprobación previa al envío
-   * se vuelve a hacer antes del segundo intento.
-   */
-  async #send(
-    request: {
-      method: 'GET' | 'POST';
-      path: string;
-      query?: Record<string, string>;
-      body?: string;
-    },
-    call: CalendarCall,
-    beforeSend?: () => Promise<string | null>,
-  ): Promise<HttpResponse> {
-    const timeout = new AbortController();
-    const timer = setTimeout(
-      () => timeout.abort(),
-      this.options.requestTimeoutMs ?? REQUEST_TIMEOUT_MS,
-    );
-    const signal = call.signal ? AbortSignal.any([call.signal, timeout.signal]) : timeout.signal;
-    try {
-      for (let attempt = 0; ; attempt += 1) {
-        const token = await abortable(this.options.tokens.get(signal), signal);
-        if (beforeSend) {
-          const refusal = await beforeSend();
-          if (refusal !== null && refusal !== undefined)
-            throw new CalendarWriteRefusedError(refusal);
-        }
-        if (signal.aborted) throw new CalendarTimeoutError();
-        const url = new URL(`${API}${request.path}`);
-        for (const [key, value] of Object.entries(request.query ?? {})) {
-          url.searchParams.set(key, value);
-        }
-        let response: HttpResponse;
-        try {
-          response = await this.options.transport.send({
-            method: request.method,
-            url: url.toString(),
-            headers: {
-              authorization: `Bearer ${token}`,
-              accept: 'application/json',
-              ...(request.body === undefined ? {} : { 'content-type': 'application/json' }),
-            },
-            ...(request.body === undefined ? {} : { body: request.body }),
-            signal,
-          });
-        } catch (error) {
-          throw error instanceof TransportAbortError
-            ? new CalendarTimeoutError()
-            : new CalendarNetworkError();
-        }
-        if (response.status === 401 && attempt === 0) {
-          this.options.tokens.invalidate();
-          continue;
-        }
-        if (response.status === 401) this.options.onAuthRequired?.();
-        return response;
-      }
-    } finally {
-      clearTimeout(timer);
+    const error = classify(response.status, reasonsOf(response.body));
+    if (error instanceof CalendarRejectedError && error.reason === 'destino_no_disponible') {
+      this.options.onDestinationLost?.();
     }
+    return error;
   }
 }

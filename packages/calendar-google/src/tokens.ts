@@ -90,6 +90,11 @@ export class RefreshingTokenSource implements AccessTokenSource {
     this.#token = null;
   }
 
+  /** Reutiliza un token recién concedido (el de la autorización) en vez de renovar enseguida. */
+  prime(token: string, expiresAt: number): void {
+    this.#token = { value: token, expiresAt };
+  }
+
   async #refresh(): Promise<string> {
     const { options } = this;
     const refreshToken = options.refreshToken();

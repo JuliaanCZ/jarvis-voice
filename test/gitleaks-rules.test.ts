@@ -34,6 +34,11 @@ const samples = {
   'jarvis-alexa-skill-id': () => ['amzn1', 'ask', 'skill', randomUUID()].join('.'),
   'jarvis-tailnet-host': () => [label(), label(), 'ts', 'net'].join('.'),
   'jarvis-workers-host': () => [label(), label(), 'workers', 'dev'].join('.'),
+  'jarvis-google-oauth-client-secret': () =>
+    ['GOC', 'SPX-', randomBytes(21).toString('base64url')].join(''),
+  'jarvis-google-oauth-client-id': () =>
+    `${randomBytes(6).readUIntBE(0, 6)}-${randomBytes(16).toString('hex')}.apps.googleusercontent.com`,
+  'jarvis-google-refresh-token': () => ['1/', '/0', randomBytes(45).toString('base64url')].join(''),
 };
 const zeroSkillId = 'amzn1.ask.skill.00000000-0000-0000-0000-000000000000';
 
