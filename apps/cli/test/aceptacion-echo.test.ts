@@ -176,7 +176,7 @@ describe('guion del Echo, pasos 2 a 4', () => {
   it('paso 4: una entrega de ejemplo y «sí, guárdalo» repetido dejan un solo evento', async () => {
     const e = await paired();
     await e.open('s-1');
-    await e.speak('agrega una entrega', 's-1');
+    expect(await e.speak('agrega 1 entrega', 's-1')).toBe('¿Cuál es el título?');
     await e.speak('informe de laboratorio', 's-1');
     const read = await e.speak('el 22 de diciembre a las 8 de la noche', 's-1');
     expect(read).toContain('informe de laboratorio');
