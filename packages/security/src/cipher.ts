@@ -59,7 +59,15 @@ export class FieldCipher {
   }
 }
 
-export type FingerprintDomain = 'usuario' | 'sesion' | 'solicitud' | 'contenido';
+export type FingerprintDomain =
+  | 'usuario'
+  | 'sesion'
+  | 'solicitud'
+  | 'contenido'
+  | 'propuesta'
+  | 'duplicado'
+  | 'evento'
+  | 'lectura';
 
 /** HMAC con clave propia: sin ella no se puede adivinar el valor probando candidatos. */
 export type Fingerprint = (domain: FingerprintDomain, value: string) => string;
