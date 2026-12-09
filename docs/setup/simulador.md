@@ -2,7 +2,7 @@
 
 `jarvis simulate` prueba el diálogo de Jarvis escribiendo en la terminal. Todo es ficticio: no usa red,
 cuentas, Alexa ni IA. Un **ejecutor de prueba** recibe los trabajos autorizados y solo registra que
-llegaron.
+llegaron, y un **calendario simulado** recibe los eventos que apruebes guardar.
 
 ## Probarlo
 
@@ -37,25 +37,66 @@ Ctrl+C puede preguntar «¿Desea terminar el trabajo por lotes?».
 | `listo, procesa`                                | Crea el trabajo, solo si «¿hay algo más?» sigue vigente para esa versión |
 | `reintenta` y luego `listo, procesa`            | Prepara y envía otro intento de un pedido que no se completó             |
 
+### Eventos del calendario
+
+Tres frases abren una captura guiada: `agrega una entrega`, `agrega una prueba` y `agrega un bloque de estudio`.
+Jarvis pregunta lo que falte (título, fecha, hora, duración), aclara lo ambiguo, **lee** el evento completo
+y solo entonces acepta `sí, guárdalo`.
+
+```
+> agrega una entrega
+Jarvis: ¿Cuál es el título?
+> informe mensual
+Jarvis: ¿Para cuándo vence?
+> el próximo martes a las 8
+Jarvis: ¿Te refieres al martes 15 o al martes 22 de diciembre?
+> el 22
+Jarvis: ¿A las 8 de la mañana o de la noche?
+> de la noche
+Jarvis: Entrega «informe mensual»: vence el martes 22 de diciembre de 2026 a las 20:00, hora de Guayaquil, en el calendario simulado «Jarvis Pruebas». Para guardarla di «sí, guárdalo».
+> sí, guárdalo
+Jarvis: Guardada.
+```
+
+En el simulador, «hoy» es el lunes 14 de diciembre de 2026, a las 10:00, hora de Guayaquil.
+
+| Frase                                                                         | Efecto                                                                                          |
+| ----------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `sí, guárdalo`                                                                | Guarda lo que Jarvis acaba de leer (5 min, misma sesión y época). Repetirla no crea otro evento |
+| `cambia el título`, `cambia la fecha`, `cambia la hora`, `cambia la duración` | Vuelve a preguntar esa parte del último elemento y exige una lectura nueva                      |
+| `¿qué entendiste?`, `continúa`                                                | Lee lo que está listo y nombra lo que falta; el elemento a medias se retoma                     |
+| `cancela`                                                                     | Cierra la escucha y conserva el evento a medias                                                 |
+| `descarta la entrega` (o la prueba, el bloque) y luego `sí, descártalo`       | Descarta el evento a medias                                                                     |
+
+Un elemento incompleto no impide guardar los completos. Si la lectura vence (5 min), cambia la sesión o
+empieza otra época, `sí, guárdalo` no guarda: Jarvis vuelve a leer. Si una acción aprobada no llegó al
+calendario (por ejemplo, tras un reinicio), al abrir la sesión Jarvis la lee de nuevo y espera tu
+`sí, guárdalo`; el evento conserva su identificador y no se duplica. Un evento que borras de tu
+calendario no se vuelve a crear.
+
 «Sí», «no» y «listo» solos no autorizan nada, y una frase de control dentro de un texto más largo es
 texto.
 
 ## Controles del simulador
 
-| Control                        | Para qué sirve                                                  |
-| ------------------------------ | --------------------------------------------------------------- |
-| `/inicio`                      | Abrir Jarvis (sesión nueva): avisa de lo pendiente              |
-| `/silencio`                    | No decir nada: termina el turno de escucha                      |
-| `/estado`                      | Borradores y trabajos, sin contenido                            |
-| `/proveedor ficticio\|ninguno` | Elegir el proveedor del escenario                               |
-| `/pausar` y `/reanudar`        | Dejar los trabajos en cola y volver a ejecutarlos               |
-| `/fallar`                      | Hacer fallar el siguiente envío, para probar `reintenta`        |
-| `/reiniciar`                   | Reiniciar el proceso: época nueva                               |
-| `/suspender`                   | Suspender el equipo 31 s: época nueva                           |
-| `/desconectar`                 | Perder la red dos veces: época nueva                            |
-| `/avanzar 20m`                 | Dejar pasar el tiempo (`s`, `m` o `h`) con el proceso encendido |
-| `/tarde <frase>`               | La frase llega con 7 s de retraso y no hace nada                |
-| `/repetir`                     | Repetir la última solicitud con el mismo ID                     |
+| Control                        | Para qué sirve                                                                                                                            |
+| ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `/inicio`                      | Abrir Jarvis (sesión nueva): avisa de lo pendiente                                                                                        |
+| `/silencio`                    | No decir nada: termina el turno de escucha                                                                                                |
+| `/estado`                      | Borradores, trabajos y acciones del calendario, sin contenido                                                                             |
+| `/calendario`                  | Listar los eventos del calendario simulado                                                                                                |
+| `/calendario-falla <tipo>`     | El siguiente guardado falla: `after_insert` (se crea y la respuesta se pierde), `timeout` o `red` (sin conexión hasta `/calendario-sano`) |
+| `/calendario-sano`             | Quitar los fallos del calendario simulado                                                                                                 |
+| `/calendario-borra <n>`        | La persona borra el evento `n` desde su calendario                                                                                        |
+| `/proveedor ficticio\|ninguno` | Elegir el proveedor del escenario                                                                                                         |
+| `/pausar` y `/reanudar`        | Dejar en cola los trabajos y los guardados del calendario, y volver a ejecutarlos                                                         |
+| `/fallar`                      | Hacer fallar el siguiente envío, para probar `reintenta`                                                                                  |
+| `/reiniciar`                   | Reiniciar el proceso: época nueva                                                                                                         |
+| `/suspender`                   | Suspender el equipo 31 s: época nueva                                                                                                     |
+| `/desconectar`                 | Perder la red dos veces: época nueva                                                                                                      |
+| `/avanzar 20m`                 | Dejar pasar el tiempo (`s`, `m` o `h`) con el proceso encendido                                                                           |
+| `/tarde <frase>`               | La frase llega con 7 s de retraso y no hace nada                                                                                          |
+| `/repetir`                     | Repetir la última solicitud con el mismo ID                                                                                               |
 
 Para ver las épocas, escribe en este orden (pausar primero: si no, el trabajo se ejecuta al instante):
 
@@ -75,16 +116,41 @@ tiene que existir para esta época.
 pnpm exec vitest run apps/cli/test/simulate.test.ts
 ```
 
-Ejecuta `test/e2e/escenarios/borrador-basico.txt` y exige que la salida sea idéntica a
-`borrador-basico.esperado.txt`. Para ver esa salida:
+Ejecuta los guiones de `test/e2e/escenarios/` y exige que la salida sea idéntica a su archivo
+`.esperado.txt`: `borrador-basico` (el borrador por partes) y `entrega-ambigua` (la entrega del martes 15 o 22,
+«sí, guárdalo» repetido, un guardado que se pierde tras crearse, un reinicio antes de guardar y un evento
+borrado). Para ver esa salida:
 
 ```powershell
 pnpm --silent jarvis simulate --script test/e2e/escenarios/borrador-basico.txt
+pnpm --silent jarvis simulate --script test/e2e/escenarios/entrega-ambigua.txt
 ```
 
 Sin `--silent`, `pnpm` añade líneas de encabezado. No redirijas la salida con `>` en Windows
 PowerShell 5.1: la guarda en UTF-16 y compararla con el archivo esperado fallaría aunque el contenido
 sea igual.
+
+## Listar el calendario desde otro proceso
+
+`jarvis calendar list` lista el calendario simulado. **Cada proceso empieza con su propio calendario**: sin
+`--db`, el calendario vive solo en la memoria de ese proceso y empieza vacío, así que una segunda ejecución
+no ve los eventos de la primera.
+
+```powershell
+pnpm jarvis calendar list                         # sin eventos: memoria vacía, nada compartido
+```
+
+Para crear en un proceso y listar en otro, usa **la misma base** en los dos (solo Windows; necesita la clave
+maestra, ver más abajo):
+
+```powershell
+pnpm jarvis simulate --db data\simulador.db      # agrega una entrega, «sí, guárdalo», /salir
+pnpm jarvis calendar list --db data\simulador.db # Calendario simulado «Jarvis Pruebas»: 1 evento.
+```
+
+Con `--db`, el calendario se guarda junto a la base en `data\simulador.db.calendario`, cifrado con la misma
+clave y ligado a la instalación; un archivo alterado o de otra clave se rechaza (código 1). Solo se espera un
+escritor a la vez. Dentro de una misma sesión, `/calendario` lista los eventos sin salir del simulador.
 
 ## Almacenamiento persistente (solo Windows, a mano)
 
