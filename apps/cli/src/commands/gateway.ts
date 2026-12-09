@@ -125,6 +125,7 @@ export async function openGateway(
     store: storage.store,
     fingerprint: storage.fingerprint,
     clock,
+    newId: core.deps.newId,
     turno: core.turno,
   });
   const verifiers = deps.verifiers();

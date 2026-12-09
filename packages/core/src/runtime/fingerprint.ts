@@ -13,6 +13,8 @@ export type FingerprintDomain =
   /** La lista de propuestas que se leyó. */
   | 'lectura'
   /** El `personId` que Alexa entrega cuando reconoce la voz. */
-  | 'persona';
+  | 'persona'
+  /** El código de cuatro dígitos de una ventana de emparejamiento. */
+  | 'emparejamiento';
 
 export type Fingerprint = (domain: FingerprintDomain, value: string) => string;

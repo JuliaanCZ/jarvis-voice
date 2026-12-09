@@ -1,7 +1,7 @@
 /** Batería de contrato: todo almacenamiento debe pasarla. */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import type { Identity } from '../src/identity/identity.js';
+import type { Identity, PairingWindow } from '../src/identity/identity.js';
 import type { Action } from '../src/outbox/action.js';
 import type { Capture } from '../src/calendar/capture.js';
 import type { EventPayload } from '../src/calendar/event.js';
@@ -119,6 +119,16 @@ export const sampleIdentity = (id: string, userHash = `usuario-${id}`, now = 100
   personSeen: false,
   pairedAt: now,
   revokedAt: null,
+});
+
+export const sampleWindow = (id: string, now = 1000): PairingWindow => ({
+  id,
+  codeHash: `codigo-${id}`,
+  openedAt: now,
+  expiresAt: now + 300_000,
+  failedAttempts: 0,
+  consumedAt: null,
+  closedAt: null,
 });
 
 export const sampleApproval = (id: string, proposalId: string, owner = 'p-1'): Approval => ({
@@ -528,6 +538,24 @@ export function describeStoreContract(name: string, open: () => Promise<Store>):
       await run((tx) => tx.updateIdentity(revoked));
       expect(await run((tx) => tx.getIdentity('huella-a'))).toEqual(revoked);
       await expect(run((tx) => tx.updateIdentity(sampleIdentity('i-9')))).rejects.toThrow(
+        StoreConflictError,
+      );
+    });
+
+    it('guarda ventanas de emparejamiento y devuelve la más reciente', async () => {
+      expect(await run((tx) => tx.getPairingWindow())).toBeUndefined();
+      await run((tx) => {
+        tx.insertPairingWindow(sampleWindow('w-1'));
+        tx.insertPairingWindow(sampleWindow('w-2'));
+      });
+      expect(await run((tx) => tx.getPairingWindow()?.id)).toBe('w-2');
+      const used = { ...sampleWindow('w-2'), failedAttempts: 3, consumedAt: 4000 };
+      await run((tx) => tx.updatePairingWindow(used));
+      expect(await run((tx) => tx.getPairingWindow())).toEqual(used);
+      await expect(run((tx) => tx.insertPairingWindow(sampleWindow('w-1')))).rejects.toThrow(
+        StoreConflictError,
+      );
+      await expect(run((tx) => tx.updatePairingWindow(sampleWindow('w-9')))).rejects.toThrow(
         StoreConflictError,
       );
     });

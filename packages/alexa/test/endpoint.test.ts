@@ -33,6 +33,7 @@ async function setup(options: { paired?: boolean } = {}) {
     store: h.store,
     fingerprint: h.deps.fingerprint,
     clock: h.clock,
+    newId: h.deps.newId,
     turno: (entrada) => {
       calls.turno += 1;
       return h.turno(entrada);
@@ -168,6 +169,7 @@ describe('SEC-ID-03: un requestId repetido no tiene efecto doble', () => {
         store: h.store,
         fingerprint: h.deps.fingerprint,
         clock: h.clock,
+        newId: h.deps.newId,
         turno: (entrada) => h.turno(entrada),
       }),
       onEvent: (event) => events.push(event),

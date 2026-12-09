@@ -18,3 +18,17 @@ export interface Identity {
 
 export const isActive = (identity: Identity | undefined): identity is Identity =>
   identity !== undefined && identity.revokedAt === null;
+
+/** Una ventana de emparejamiento explícita: un código de un solo uso con caducidad. */
+export interface PairingWindow {
+  id: string;
+  /** Huella con clave del código: el código en claro nunca se guarda. */
+  codeHash: string;
+  openedAt: number;
+  expiresAt: number;
+  failedAttempts: number;
+  /** Cuando un código correcto la consumió. */
+  consumedAt: number | null;
+  /** Cuando se cerró sin emparejar: por intentos agotados, por una ventana nueva o por la persona. */
+  closedAt: number | null;
+}

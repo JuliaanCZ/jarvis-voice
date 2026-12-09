@@ -9,6 +9,7 @@ import { configValidate, type Output } from './commands/config-validate.js';
 import { runDoctor, type DoctorEnvironment, type MasterKeyStatus } from './commands/doctor.js';
 import { keysInit } from './commands/keys-init.js';
 import { gatewayCommand } from './commands/gateway.js';
+import { pairOpen, productionPair, pairRevoke, pairStatus } from './commands/pair.js';
 import { skillRender } from './commands/skill-render.js';
 import { simulateCommand } from './commands/simulate-command.js';
 import { systemKeyProvider } from './system-key.js';
@@ -20,6 +21,9 @@ const USAGE = `uso:
   jarvis calendar list [--db <ruta>]
   jarvis skill render [--file <ruta>] [--out <archivo>]
   jarvis gateway --db <ruta> [--file <ruta>]
+  jarvis pair --db <ruta> [--file <ruta>]
+  jarvis pair status --db <ruta> [--file <ruta>]
+  jarvis pair revoke --id <identidad> --db <ruta> [--file <ruta>]
   jarvis keys init --backend memory|dpapi`;
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
@@ -59,6 +63,9 @@ const COMMANDS: Record<string, readonly string[]> = {
   'keys init': ['backend'],
   'skill render': ['file', 'out'],
   gateway: ['file', 'db'],
+  pair: ['file', 'db'],
+  'pair status': ['file', 'db'],
+  'pair revoke': ['file', 'db', 'id'],
 };
 
 async function main(argv: string[], output: Output): Promise<number> {
@@ -79,6 +86,7 @@ async function main(argv: string[], output: Output): Promise<number> {
         db: { type: 'string' },
         backend: { type: 'string' },
         out: { type: 'string' },
+        id: { type: 'string' },
       },
     });
   } catch {
@@ -113,6 +121,19 @@ async function main(argv: string[], output: Output): Promise<number> {
     case 'gateway':
       if (!values.db) return usage();
       return gatewayCommand({ file: values.file ?? 'jarvis.config.yaml', db: values.db }, output);
+    case 'pair':
+    case 'pair status':
+    case 'pair revoke': {
+      if (!values.db) return usage();
+      const target = { file: values.file ?? 'jarvis.config.yaml', db: values.db };
+      if (command === 'pair status') return pairStatus(target, output);
+      if (command === 'pair revoke') {
+        return values.id ? pairRevoke({ ...target, id: values.id }, output) : usage();
+      }
+      const stop = new AbortController();
+      process.once('SIGINT', () => stop.abort());
+      return pairOpen(target, output, { ...productionPair, signal: stop.signal });
+    }
     case 'calendar list':
       return calendarList({ db: values.db }, output);
     default:

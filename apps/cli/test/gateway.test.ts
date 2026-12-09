@@ -1,6 +1,7 @@
 import { rmSync } from 'node:fs';
 
 import { loadConfigFile } from '@jarvis/config';
+import { openPairing } from '@jarvis/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { say, launch, USER_ID } from '../../../packages/alexa/test/envelopes.js';
@@ -151,5 +152,56 @@ describe('jarvis gateway: de punta a punta con identidad emparejada', () => {
     const logged = lines.join('\n');
     expect(logged).not.toContain('informe de laboratorio');
     expect(logged).not.toContain(USER_ID);
+  });
+});
+
+describe('jarvis gateway: emparejar por voz y sobrevivir a un reinicio', () => {
+  it('el código abre la identidad y el reinicio del gateway la conserva', async () => {
+    const context = await start();
+    const code = await withStorage(
+      context.home.file,
+      context.home.db,
+      context.deps.provider,
+      async ({ store, fingerprint }) =>
+        (
+          await openPairing({
+            store,
+            fingerprint,
+            clock: { now: Date.now },
+            newId: (kind) => `${kind}-x`,
+          })
+        ).code,
+    );
+    const first = await context.open();
+    if (!first.ok) throw new Error('no abrió');
+    running.push(first.gateway);
+    const talk = async (port: number, build: (at: number) => unknown) => {
+      vi.setSystemTime(Date.now() + 1_000);
+      return speech(await postAlexa(port, build(Date.now())));
+    };
+
+    expect(await talk(first.gateway.port, (at) => launch({ at, ...mine }))).toContain(
+      'todavía no está emparejada',
+    );
+    expect(await talk(first.gateway.port, (at) => say('0000', { at, ...mine }))).toContain(
+      'todavía no',
+    );
+    expect(await talk(first.gateway.port, (at) => say(code, { at, ...mine }))).toContain(
+      'quedó emparejado',
+    );
+
+    await first.gateway.stop();
+    running.pop();
+    const second = await context.open();
+    if (!second.ok) throw new Error('no reabrió');
+    running.push(second.gateway);
+    expect(await talk(second.gateway.port, (at) => launch({ at, ...mine }))).toBe(
+      'Hola. ¿Qué necesitas?',
+    );
+    // El código ya se usó: no vuelve a servir aunque el gateway se haya reiniciado.
+    expect(
+      await talk(second.gateway.port, (at) => say(code, { at, userId: 'otra', ...mine })),
+    ).toContain('todavía no');
+    expect(context.lines.join('\n')).not.toContain(code);
   });
 });

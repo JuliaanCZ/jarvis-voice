@@ -41,6 +41,7 @@ async function setup(options: { limit?: number } = {}) {
       store: h.store,
       fingerprint: h.deps.fingerprint,
       clock: h.clock,
+      newId: h.deps.newId,
       turno: (entrada) => h.turno(entrada),
     }),
   });

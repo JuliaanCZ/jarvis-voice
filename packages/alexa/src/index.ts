@@ -7,3 +7,4 @@ export * from './answer.js';
 export * from './endpoint.js';
 export * from './service.js';
 export * from './verify.js';
+export * from './pairing-code.js';

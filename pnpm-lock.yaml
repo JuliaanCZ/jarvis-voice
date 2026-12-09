@@ -80,6 +80,9 @@ importers:
 
   packages/alexa:
     dependencies:
+      '@jarvis/config':
+        specifier: workspace:*
+        version: link:../config
       '@jarvis/core':
         specifier: workspace:*
         version: link:../core

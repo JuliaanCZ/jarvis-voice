@@ -10,6 +10,7 @@ import {
   type Action,
   type Approval,
   type Identity,
+  type PairingWindow,
   type AuditEntry,
   type Authorization,
   type Capture,
@@ -29,6 +30,7 @@ const MIGRATIONS = [
   '0002_captura.sql',
   '0003_acciones.sql',
   '0004_identidades.sql',
+  '0005_emparejamiento.sql',
 ] as const;
 const SCHEMA_VERSION = MIGRATIONS.length;
 const KEY_CHECK = 'jarvis';
@@ -262,6 +264,16 @@ function transactionOn(
     personSeen: number(row['person_seen']) === 1,
     pairedAt: number(row['paired_at']),
     revokedAt: nullable<number>(row['revoked_at']),
+  });
+
+  const toWindow = (row: Row): PairingWindow => ({
+    id: text(row['id']),
+    codeHash: text(row['code_hash']),
+    openedAt: number(row['opened_at']),
+    expiresAt: number(row['expires_at']),
+    failedAttempts: number(row['failed_attempts']),
+    consumedAt: nullable<number>(row['consumed_at']),
+    closedAt: nullable<number>(row['closed_at']),
   });
 
   const toApproval = (row: Row): Approval => ({
@@ -584,6 +596,39 @@ function transactionOn(
         i.id,
       );
       if (changed === 0) throw new StoreConflictError('identidad inexistente');
+    },
+
+    getPairingWindow() {
+      const row = get(
+        'SELECT * FROM pairing_windows WHERE installation_id = ? ORDER BY rowid DESC LIMIT 1',
+        installationId,
+      );
+      return row && toWindow(row);
+    },
+    insertPairingWindow(w) {
+      run(
+        'INSERT INTO pairing_windows VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        installationId,
+        w.id,
+        w.codeHash,
+        w.openedAt,
+        w.expiresAt,
+        w.failedAttempts,
+        w.consumedAt,
+        w.closedAt,
+      );
+    },
+    updatePairingWindow(w) {
+      const changed = run(
+        `UPDATE pairing_windows SET failed_attempts = ?, consumed_at = ?, closed_at = ?
+         WHERE installation_id = ? AND id = ?`,
+        w.failedAttempts,
+        w.consumedAt,
+        w.closedAt,
+        installationId,
+        w.id,
+      );
+      if (changed === 0) throw new StoreConflictError('ventana inexistente');
     },
 
     getApproval(id) {
