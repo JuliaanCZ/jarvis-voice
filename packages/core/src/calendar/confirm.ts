@@ -69,3 +69,21 @@ export function checkReading(
   const age = context.now - prompt.askedAt;
   return age >= 0 && age <= READING_TTL_MS ? { ok: true } : deny('vencida');
 }
+
+/** La pregunta de confirmación (por ejemplo, descartar) debe ser vigente en esta versión y sesión. */
+export function currentCapturePrompt(
+  capture: Capture,
+  kind: CapturePromptKind,
+  context: ConfirmContext,
+): CapturePrompt | null {
+  const prompt = capture.prompt;
+  if (!prompt || prompt.kind !== kind) return null;
+  const age = context.now - prompt.askedAt;
+  const valid =
+    prompt.version === capture.version &&
+    prompt.sessionHash === context.sessionHash &&
+    prompt.epoch === context.epoch &&
+    age >= 0 &&
+    age <= READING_TTL_MS;
+  return valid ? prompt : null;
+}

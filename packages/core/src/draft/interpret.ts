@@ -15,18 +15,30 @@ export type Command =
   | 'cancelar'
   | 'reintentar'
   | 'ayuda'
-  | 'respuesta_suelta';
+  | 'respuesta_suelta'
+  | 'agregar_entrega'
+  | 'agregar_prueba'
+  | 'agregar_estudio'
+  | 'guardar'
+  | 'cambiar_titulo'
+  | 'cambiar_fecha'
+  | 'cambiar_hora'
+  | 'cambiar_duracion'
+  | 'descartar_captura';
 
 export type Interpretation = { kind: 'orden'; command: Command } | { kind: 'fragmento' };
 
 /** Las frases que autorizan vienen de la configuración. */
 export interface ControlPhrases {
   process: readonly string[];
+  /** «Sí, guárdalo»: guarda lo que Jarvis acaba de leer. */
+  save: readonly string[];
   discard: readonly string[];
 }
 
 export const DEFAULT_PHRASES: ControlPhrases = {
   process: ['listo procesa'],
+  save: ['si guardalo'],
   discard: ['si descartalo'],
 };
 
@@ -42,6 +54,17 @@ const FIXED: ReadonlyArray<[Command, readonly string[]]> = [
   ['cancelar', ['cancela', 'para']],
   ['reintentar', ['reintenta']],
   ['ayuda', ['ayuda']],
+  ['agregar_entrega', ['agrega una entrega', 'agregar una entrega']],
+  ['agregar_prueba', ['agrega una prueba', 'agregar una prueba']],
+  ['agregar_estudio', ['agrega un bloque de estudio', 'agregar un bloque de estudio']],
+  ['cambiar_titulo', ['cambia el titulo']],
+  ['cambiar_fecha', ['cambia la fecha']],
+  ['cambiar_hora', ['cambia la hora']],
+  ['cambiar_duracion', ['cambia la duracion']],
+  [
+    'descartar_captura',
+    ['descarta la captura', 'descarta la entrega', 'descarta la prueba', 'descarta el bloque'],
+  ],
 ];
 
 export function interpret(text: string, phrases: ControlPhrases): Interpretation {
@@ -51,6 +74,7 @@ export function interpret(text: string, phrases: ControlPhrases): Interpretation
 
   if (BARE_ANSWERS.has(said)) return order('respuesta_suelta');
   if (matches(phrases.process)) return order('procesar');
+  if (matches(phrases.save)) return order('guardar');
   if (matches(phrases.discard)) return order('confirmar_descarte');
   const fixed = FIXED.find(([, list]) => list.includes(said));
   return fixed ? order(fixed[0]) : { kind: 'fragmento' };

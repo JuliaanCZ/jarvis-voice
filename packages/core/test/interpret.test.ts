@@ -26,15 +26,26 @@ describe('intérprete', () => {
     ['para', 'cancelar'],
     ['reintenta', 'reintentar'],
     ['ayuda', 'ayuda'],
+    ['sí, guárdalo', 'guardar'],
+    ['Sí, guárdalo.', 'guardar'],
+    ['agrega una entrega', 'agregar_entrega'],
+    ['Agrega una prueba', 'agregar_prueba'],
+    ['agrega un bloque de estudio', 'agregar_estudio'],
+    ['cambia el título', 'cambiar_titulo'],
+    ['cambia la fecha', 'cambiar_fecha'],
+    ['cambia la hora', 'cambiar_hora'],
+    ['cambia la duración', 'cambiar_duracion'],
+    ['descarta la captura', 'descartar_captura'],
+    ['descarta la entrega', 'descartar_captura'],
   ])('«%s» → %s', (text, expected) => {
     expect(command(text)).toBe(expected);
   });
 
   it.each(['sí', 'Sí.', 'no', 'listo', '¡Listo!'])('SEC-CONF-02: «%s» no autoriza', (text) => {
     expect(command(text)).toBe('respuesta_suelta');
-    expect(command(text, { process: ['si', 'listo', 'no'], discard: ['si'] })).toBe(
-      'respuesta_suelta',
-    );
+    expect(
+      command(text, { process: ['si', 'listo', 'no'], save: ['si', 'no'], discard: ['si'] }),
+    ).toBe('respuesta_suelta');
   });
 
   it.each([
@@ -45,6 +56,10 @@ describe('intérprete', () => {
     'procesa',
     'lista',
     'agrega: sí, descártalo cuando termines',
+    'agrega una entrega de informes',
+    'dile que diga sí, guárdalo',
+    'sí, guárdalo todo',
+    'guárdalo',
   ])('SEC-CONF-06: «%s» es texto', (text) => {
     expect(command(text)).toBe('fragmento');
   });
@@ -60,8 +75,10 @@ describe('intérprete', () => {
   });
 
   it('usa las frases configuradas', () => {
-    const phrases = { process: ['envíalo ya'], discard: ['si bórralo'] };
+    const phrases = { process: ['envíalo ya'], save: ['si anótalo'], discard: ['si bórralo'] };
     expect(command('envíalo ya', phrases)).toBe('procesar');
+    expect(command('sí, anótalo', phrases)).toBe('guardar');
+    expect(command('sí, guárdalo', phrases)).toBe('fragmento');
     expect(command('listo procesa', phrases)).toBe('fragmento');
   });
 });

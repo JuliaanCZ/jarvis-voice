@@ -2,11 +2,14 @@
 import {
   assertSynchronous,
   StoreConflictError,
+  type Approval,
   type AuditEntry,
   type Authorization,
+  type Capture,
   type Draft,
   type Epoch,
   type Job,
+  type Proposal,
   type Store,
   type StoreTransaction,
 } from '@jarvis/core';
@@ -15,6 +18,9 @@ interface State {
   principals: Map<string, string>;
   drafts: Map<string, Draft>;
   jobs: Map<string, Job>;
+  captures: Map<string, Capture>;
+  proposals: Map<string, Proposal>;
+  approvals: Map<string, Approval>;
   authorizations: Authorization[];
   epochs: Epoch[];
   seen: Map<string, number>;
@@ -25,6 +31,9 @@ const emptyState = (): State => ({
   principals: new Map(),
   drafts: new Map(),
   jobs: new Map(),
+  captures: new Map(),
+  proposals: new Map(),
+  approvals: new Map(),
   authorizations: [],
   epochs: [],
   seen: new Map(),
@@ -86,6 +95,68 @@ function transactionOn(state: State): StoreTransaction {
     updateJob(job) {
       if (!state.jobs.has(job.id)) throw new StoreConflictError('trabajo inexistente');
       state.jobs.set(job.id, copy(job));
+    },
+
+    getCapture: (id) => copy(state.captures.get(id)),
+    listCaptures(owner) {
+      return copy(
+        [...state.captures.values()]
+          .reverse()
+          .filter((c) => owner === undefined || c.owner === owner)
+          .sort((a, b) => b.updatedAt - a.updatedAt || b.createdAt - a.createdAt),
+      );
+    },
+    saveCapture(capture) {
+      const secondOpen =
+        capture.status === 'abierta' &&
+        [...state.captures.values()].some(
+          (c) => c.status === 'abierta' && c.owner === capture.owner && c.id !== capture.id,
+        );
+      if (secondOpen) throw new StoreConflictError('ya hay una captura abierta');
+      state.captures.set(capture.id, copy(capture));
+    },
+    deleteClosedCapturesBefore(time) {
+      const gone = [...state.captures.values()].filter(
+        (c) => c.status !== 'abierta' && c.updatedAt < time,
+      );
+      for (const capture of gone) state.captures.delete(capture.id);
+      return gone.length;
+    },
+
+    getProposal: (id) => copy(state.proposals.get(id)),
+    listProposals: (owner) =>
+      copy([...state.proposals.values()].filter((p) => owner === undefined || p.owner === owner)),
+    insertProposal(proposal) {
+      if (state.proposals.has(proposal.id)) throw new StoreConflictError('propuesta repetida');
+      state.proposals.set(proposal.id, copy(proposal));
+    },
+    updateProposal(proposal) {
+      if (!state.proposals.has(proposal.id)) throw new StoreConflictError('propuesta inexistente');
+      state.proposals.set(proposal.id, copy(proposal));
+    },
+
+    getApproval: (id) => copy(state.approvals.get(id)),
+    listApprovals: (proposalId) =>
+      copy(
+        [...state.approvals.values()].filter(
+          (a) => proposalId === undefined || a.proposalId === proposalId,
+        ),
+      ),
+    insertApproval(approval) {
+      if (state.approvals.has(approval.id)) throw new StoreConflictError('aprobación repetida');
+      if (!state.proposals.has(approval.proposalId)) {
+        throw new StoreConflictError('aprobación de una propuesta inexistente');
+      }
+      state.approvals.set(approval.id, copy(approval));
+    },
+    updateApproval(approval) {
+      if (!state.approvals.has(approval.id)) throw new StoreConflictError('aprobación inexistente');
+      state.approvals.set(approval.id, copy(approval));
+    },
+    deleteApprovalsBefore(time) {
+      const gone = [...state.approvals.values()].filter((a) => a.authorizedAt < time);
+      for (const approval of gone) state.approvals.delete(approval.id);
+      return gone.length;
     },
 
     insertAuthorization(authorization) {

@@ -5,7 +5,13 @@ import { discard, markSent, type Draft } from '../src/draft/draft.js';
 import type { JobStatus } from '../src/draft/job.js';
 import type { Store } from '../src/store/port.js';
 import { purge } from '../src/store/purge.js';
-import { sampleDraft, sampleJob } from './store-contract.js';
+import {
+  sampleApproval,
+  sampleCapture,
+  sampleDraft,
+  sampleJob,
+  sampleProposal,
+} from './store-contract.js';
 
 const HOUR = 3_600_000;
 const START = 1_000_000;
@@ -85,6 +91,49 @@ export function describePurgeContract(name: string, open: () => Promise<Store>):
       await purgeAt(90 * 24 + 1);
       expect(await store.transaction((tx) => tx.listAudit())).toHaveLength(0);
       expect(await store.transaction((tx) => tx.markSeen('h', START, START + 1))).toBe(true);
+    });
+
+    describe('capturas, propuestas y aprobaciones', () => {
+      const DAY = 24 * HOUR;
+      const capture = () => ({ ...sampleCapture('c-1', 'p-1', START) });
+
+      it('una captura abierta se purga tras 72 h sin actividad y pierde sus elementos', async () => {
+        await store.transaction((tx) => tx.saveCapture(capture()));
+        expect(await purgeAt(71.99)).toBe(0);
+        expect(await store.transaction((tx) => tx.getCapture('c-1')!.items.length)).toBe(1);
+        expect(await purgeAt(72)).toBe(1);
+        expect(await store.transaction((tx) => tx.getCapture('c-1'))).toMatchObject({
+          status: 'vencida',
+          items: [],
+          prompt: null,
+        });
+        expect(await purgeAt(73)).toBe(0);
+      });
+
+      it('una captura cerrada deja de existir un día después', async () => {
+        await store.transaction((tx) =>
+          tx.saveCapture({ ...capture(), status: 'cerrada', items: [] }),
+        );
+        await purgeAt(23);
+        expect(await store.transaction((tx) => tx.getCapture('c-1'))).toBeDefined();
+        await purgeAt(24);
+        expect(await store.transaction((tx) => tx.getCapture('c-1'))).toBeUndefined();
+      });
+
+      it('la propuesta pierde su contenido a los 30 días y conserva su hash; la aprobación se borra', async () => {
+        await store.transaction((tx) => {
+          tx.insertProposal(sampleProposal('r-1', 'p-1', START));
+          tx.insertApproval({ ...sampleApproval('v-1', 'r-1'), authorizedAt: START });
+        });
+        await store.transaction((tx) => purge(tx, START + 30 * DAY - 1));
+        expect(await store.transaction((tx) => tx.getProposal('r-1')?.payload)).not.toBeNull();
+        expect(await store.transaction((tx) => tx.listApprovals().length)).toBe(1);
+
+        await store.transaction((tx) => purge(tx, START + 30 * DAY));
+        const proposal = await store.transaction((tx) => tx.getProposal('r-1'));
+        expect(proposal).toMatchObject({ payload: null, payloadHash: 'hash-r-1' });
+        expect(await store.transaction((tx) => tx.listApprovals().length)).toBe(0);
+      });
     });
   });
 }

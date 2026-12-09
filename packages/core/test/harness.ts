@@ -39,6 +39,7 @@ export async function harness(settings: { store?: Store; options?: Partial<TurnO
     provider: () => state.provider,
     providerName: () => 'Proveedor ficticio',
     timeZone: 'America/Guayaquil',
+    calendar: { name: 'Jarvis Pruebas', destino: 'fake' },
     ...settings.options,
   };
 
@@ -113,6 +114,9 @@ export async function harness(settings: { store?: Store; options?: Partial<TurnO
         },
       }),
     jobs: () => store.transaction((tx) => tx.listJobs()),
+    captures: () => store.transaction((tx) => tx.listCaptures()),
+    proposals: () => store.transaction((tx) => tx.listProposals()),
+    approvals: () => store.transaction((tx) => tx.listApprovals()),
     drafts: () => store.transaction((tx) => tx.listDrafts()),
     audit: () => store.transaction((tx) => tx.listAudit()),
     statuses: async () => (await store.transaction((tx) => tx.listJobs())).map((j) => j.status),

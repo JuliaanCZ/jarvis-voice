@@ -11,9 +11,11 @@ import {
   puedeEjecutar,
 } from './authorization.js';
 import type { Clock } from './clock.js';
+import type { Fingerprint } from './fingerprint.js';
 import { NetworkMonitor, SuspensionDetector, type EpochReason } from './epoch.js';
 
-export type IdKind = 'p' | 'b' | 't' | 'a' | 'e' | 'l';
+/** p persona, b borrador, t trabajo, a autorización, e época, l lease, c captura, i elemento, r propuesta, v aprobación, x acción. */
+export type IdKind = 'p' | 'b' | 't' | 'a' | 'e' | 'l' | 'c' | 'i' | 'r' | 'v' | 'x';
 
 /** Lo que el núcleo necesita del exterior. */
 export interface CoreDependencies {
@@ -21,7 +23,7 @@ export interface CoreDependencies {
   clock: Clock;
   newId(kind: IdKind): string;
   /** Huella con clave; el núcleo nunca guarda identificadores externos en claro. */
-  fingerprint(domain: 'usuario' | 'sesion' | 'solicitud' | 'contenido', value: string): string;
+  fingerprint: Fingerprint;
 }
 
 export interface ExecutionRequest {

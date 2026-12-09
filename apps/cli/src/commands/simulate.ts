@@ -106,9 +106,18 @@ export async function createSimulator(settings: SimulatorSettings) {
       const same = effect.reconfirmado ? ', el mismo trabajo reconfirmado' : '';
       return `efecto: trabajo autorizado (intento ${effect.intento}${same})`;
     }
-    return effect.tipo === 'fin_sesion'
-      ? 'efecto: Jarvis deja de escuchar'
-      : 'efecto: borrador descartado';
+    switch (effect.tipo) {
+      case 'fin_sesion':
+        return 'efecto: Jarvis deja de escuchar';
+      case 'captura_descartada':
+        return 'efecto: evento descartado';
+      case 'evento_aprobado': {
+        const again = effect.reaprobado ? ' (la misma propuesta, aprobada de nuevo)' : '';
+        return `efecto: guardado aprobado${again}`;
+      }
+      default:
+        return 'efecto: borrador descartado';
+    }
   };
 
   async function deliver(entry: Entrada) {

@@ -22,9 +22,12 @@ export type Denial = 'sin_autorizacion' | 'consumida' | 'otra_epoca' | 'vencida'
 
 export type Decision = { ok: true } | { ok: false; reason: Denial };
 
+/** Lo que `puedeEjecutar` mira: sirve igual para la IA y para las aprobaciones de calendario. */
+export type Grant = Pick<Authorization, 'epoch' | 'authorizedAt' | 'expiresAt' | 'consumedAt'>;
+
 /** Exige la misma época, vigencia y que no se haya consumido. */
 export function puedeEjecutar(
-  authorization: Authorization | undefined,
+  authorization: Grant | undefined,
   context: { epoch: string; now: number },
 ): Decision {
   const deny = (reason: Denial): Decision => ({ ok: false, reason });
