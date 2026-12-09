@@ -16,6 +16,9 @@ export default defineConfig({
       thresholds: {
         'packages/config/src/**': { lines: 90, branches: 90 },
         'packages/core/src/**': { lines: 90, branches: 90 },
+        'packages/security/src/**': { lines: 90, branches: 90 },
+        'packages/store-memory/src/**': { lines: 90, branches: 90 },
+        'packages/store-sqlite/src/**': { lines: 90, branches: 90 },
       },
     },
   },

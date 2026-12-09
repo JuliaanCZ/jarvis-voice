@@ -10,7 +10,7 @@ interface Step {
 }
 interface Workflow {
   permissions: unknown;
-  jobs: Record<string, { permissions?: unknown; steps: Step[] }>;
+  jobs: Record<string, { 'runs-on'?: string; permissions?: unknown; steps: Step[] }>;
 }
 
 const text = readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8');
@@ -38,10 +38,17 @@ describe('política del CI', () => {
     expect(text).not.toContain('pull_request_target');
   });
 
-  it('tiene los tres jobs', () => {
+  it('tiene los jobs requeridos y el de Windows', () => {
     expect(Object.keys(workflow.jobs)).toEqual(
-      expect.arrayContaining(['verify', 'secrets', 'deps']),
+      expect.arrayContaining(['verify', 'verify-windows', 'secrets', 'deps']),
     );
+  });
+
+  it('Windows va en un job aparte y verify sigue en Ubuntu', () => {
+    expect(workflow.jobs['verify']?.['runs-on']).toBe('ubuntu-latest');
+    expect(workflow.jobs['verify-windows']?.['runs-on']).toBe('windows-latest');
+    const steps = (name: string) => workflow.jobs[name]?.steps.map((s) => s.run ?? s.uses);
+    expect(steps('verify-windows')).toEqual(steps('verify'));
   });
 
   it('verify prepara gitleaks antes de ejecutar las pruebas', () => {
