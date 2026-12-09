@@ -3,6 +3,9 @@
 const MORE = '¿Hay algo más que quieras agregar?';
 const account = (name: string, profile: string) => `${name}, cuenta «${profile}»`;
 
+const GUARDADO = (kind: 'entrega' | 'prueba' | 'estudio') =>
+  kind === 'entrega' ? 'esa entrega' : kind === 'prueba' ? 'esa prueba' : 'ese bloque de estudio';
+
 export const replies = {
   catchingUp: 'Jarvis se está poniendo al día; inténtalo en un momento.',
   repeatedRequest: 'Esa solicitud ya la había recibido; no hice nada más.',
@@ -10,7 +13,8 @@ export const replies = {
   help:
     'Dicta lo que necesitas. Puedes decir «borra lo último», «corrige lo último», ' +
     '«¿qué entendiste?», «continúa», «cancela», «descarta el borrador», «reintenta» ' +
-    'o «listo, procesa».',
+    'o «listo, procesa». Para el calendario di «agrega una entrega», «agrega una prueba» ' +
+    'o «agrega un bloque de estudio».',
   bareAnswer: '«Sí», «no» y «listo» no envían ni descartan nada. Para enviar di «listo, procesa».',
   silence: '',
 
@@ -60,6 +64,31 @@ export const replies = {
   retryReady: (name: string, profile: string, attempt: number, reading: string) =>
     `Preparé el intento ${attempt} para ${account(name, profile)}: ${reading}. ${MORE}`,
 
+  /* Captura guiada de calendario */
+  captureBusy: 'Estamos con un evento de calendario. Termínalo o di «cancela».',
+  captureWaiting:
+    'Para guardar lo que te leí di «sí, guárdalo». Para cambiar algo di «cambia el título», ' +
+    '«cambia la fecha», «cambia la hora» o «cambia la duración».',
+  notUnderstood: 'No te entendí.',
+  nothingToSave: 'No hay nada listo para guardar.',
+  alreadySaved: 'Eso ya quedó guardado; no hice nada más.',
+  noCapture: 'No hay un evento a medias.',
+  readFirst: 'Antes de guardar tengo que leértelo.',
+  readingExpired: 'Esa lectura ya venció.',
+  readingChanged: 'Eso cambió después de leértelo.',
+  readingElsewhere: 'Esa lectura era de otra conversación.',
+  saved: (count: number) => (count === 1 ? 'Guardada.' : 'Guardadas.'),
+  duplicate: (kind: 'entrega' | 'prueba' | 'estudio') =>
+    `Ya tienes ${GUARDADO(kind)} guardad${kind === 'estudio' ? 'o' : 'a'}.`,
+  noFieldToChange: 'No hay nada que cambiar todavía.',
+  noDurationToChange: 'Una entrega no tiene duración.',
+  fixedItem: 'Eso ya estaba propuesto y no se edita aquí; di «cancela» y vuelve a crearlo.',
+  cancelledKeepingCapture: 'De acuerdo. El evento queda a medias; di «continúa» para retomarlo.',
+  askDiscardCapture: '¿Seguro que descarto el evento? Di «sí, descártalo».',
+  discardedCapture: 'Evento descartado.',
+  resumeCapture: 'Retomemos.',
+  nothingLeft: 'No queda nada pendiente.',
+
   greeting: 'Hola.',
   whatDoYouNeed: '¿Qué necesitas?',
   openDraftNotice: 'Tienes un borrador pendiente; di «continúa» para retomarlo.',
@@ -68,6 +97,11 @@ export const replies = {
     'Di «continúa» para revisarlo.',
   pendingAfterDraft: (name: string, time: string) =>
     `También queda sin enviar tu pedido a ${name} de las ${time}.`,
+  unsavedNotice: (count: number) =>
+    count === 1
+      ? 'Lo que aprobaste antes no llegó al calendario.'
+      : `${count} cosas que aprobaste antes no llegaron al calendario.`,
+  openCaptureNotice: 'Tienes un evento de calendario a medias; di «continúa» para retomarlo.',
   interruptedNotice: (name: string, time: string) =>
     `Tu pedido a ${name} de las ${time} quedó interrumpido. Para otro intento, di «reintenta».`,
 };

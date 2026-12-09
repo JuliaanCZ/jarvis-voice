@@ -4,6 +4,7 @@ import { parseArgs } from 'node:util';
 
 import { KeyUnavailableError } from '@jarvis/security';
 
+import { calendarList } from './commands/calendar-list.js';
 import { configValidate, type Output } from './commands/config-validate.js';
 import { runDoctor, type DoctorEnvironment, type MasterKeyStatus } from './commands/doctor.js';
 import { keysInit } from './commands/keys-init.js';
@@ -14,6 +15,7 @@ const USAGE = `uso:
   jarvis config validate [--file <ruta>] [--strict] [--json]
   jarvis doctor [--file <ruta>]
   jarvis simulate [--script <archivo>] [--db <ruta>]
+  jarvis calendar list [--db <ruta>]
   jarvis keys init --backend memory|dpapi`;
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
@@ -49,6 +51,7 @@ const COMMANDS: Record<string, readonly string[]> = {
   'config validate': ['file', 'strict', 'json'],
   doctor: ['file'],
   simulate: ['script', 'db'],
+  'calendar list': ['db'],
   'keys init': ['backend'],
 };
 
@@ -98,6 +101,8 @@ async function main(argv: string[], output: Output): Promise<number> {
     }
     case 'simulate':
       return simulateCommand({ script: values.script, db: values.db }, output);
+    case 'calendar list':
+      return calendarList({ db: values.db }, output);
     default:
       if (values.backend !== 'memory' && values.backend !== 'dpapi') return usage();
       return keysInit(values.backend, output);

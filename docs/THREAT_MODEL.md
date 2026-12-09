@@ -105,7 +105,50 @@ Implementado, sin Alexa, red ni cuentas. Cada control tiene su prueba automátic
 - La hora del sistema se da por buena: quien pueda cambiarla puede alargar las vigencias.
 - El ejecutor es de prueba: nada sale del proceso. La puerta de verificación de la IA (T20) llega con
   PR-8.
-- Falta, en otros PRs: guardar en el calendario (SEC-CONF-04/05, SEC-RET-01/02/07, PR-3), la
-  calibración de frases y la verificación de Alexa (PR-4), el puente (SEC-BR-03, PR-13) y el runner
-  remoto de la nube (SEC-RET-08 con 45 s sin latido, PR-16).
+- Falta, en otros PRs: la calibración de frases y la verificación de Alexa (PR-4), el puente
+  (SEC-BR-03, PR-13) y el runner remoto de la nube (SEC-RET-08 con 45 s sin latido, PR-16). Guardar
+  en el calendario llegó en PR-3 (sección siguiente).
 - Solo se probó contra el almacén real de Windows a mano (ver [el simulador](setup/simulador.md)).
+
+## PR-3 · Captura guiada, calendario simulado y cola de acciones (parcial)
+
+Implementado con datos ficticios, sin Alexa, red ni cuentas. El calendario es simulado; Google llega con
+PR-5. Cada control tiene su prueba automática.
+
+| Control                   | Qué hace                                                                                                                                                                                                       | Pruebas                                                              |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| Lectura exacta            | «Sí, guárdalo» solo vale para la lista que Jarvis leyó: misma versión, sesión y época, de menos de 5 min. Sin lectura, vencida, de otra sesión o época, o con el contenido cambiado, no guarda y vuelve a leer | SEC-CONF-04, SEC-CONF-05 (`capture-turn.test.ts`, `confirm.test.ts`) |
+| Una sola confirmación     | La lectura se consume en la transacción que crea la propuesta, la aprobación y la acción; repetirla, aun a la vez, deja una propuesta, una aprobación y un evento                                              | `capture-turn.test.ts`, `outbox.test.ts`                             |
+| Entrada tardía            | «Sí, guárdalo» con más de 6 s no hace nada                                                                                                                                                                     | SEC-CONF-07                                                          |
+| Sin IA                    | La captura no usa ningún puerto de IA: el espía del ejecutor registra 0 llamadas                                                                                                                               | `capture-turn.test.ts`, guion `entrega-ambigua`                      |
+| Fechas deterministas      | Luxon con la zona de la instalación; la expresión original se conserva, no se deduce una hora ausente y toda ambigüedad (día, franja, hora inexistente o repetida) la resuelve la persona                      | `time.table.test.ts` (más de 120 casos)                              |
+| ID de evento determinista | `jv` + base32hex de un HMAC de la propuesta con la clave de la instalación: sin la clave no se puede calcular ni adivinar el de otra propuesta                                                                 | `outbox.test.ts` (vectores de RFC 4648)                              |
+| Aprobación de un solo uso | `puedeEjecutar()` exige misma época, vigencia y que no se haya consumido, y se evalúa en la transacción que marca la acción `en_vuelo`                                                                         | SEC-RET-04                                                           |
+| Reintentos acotados       | Hasta 3, con espera exponencial, solo con la misma aprobación vigente y en la misma época, y siempre miran antes el calendario                                                                                 | SEC-RET-01                                                           |
+| Reconciliación            | Tras una época nueva o un resultado desconocido se consulta el calendario sin escribir: hecha, cancelada por la persona, de otro contenido o inexistente (pide otra aprobación)                                | SEC-RET-01, SEC-RET-02, SEC-RET-04                                   |
+| Evento borrado            | Un evento `cancelled` nunca se recrea; la reaprobación reutiliza la misma propuesta, la misma acción y el mismo ID                                                                                             | SEC-RET-07                                                           |
+| Duplicados semánticos     | `jv_dedupe` se busca antes de leer, en lo que Jarvis ya propuso y en el calendario                                                                                                                             | SEC-RET-07                                                           |
+| Cifrado y registros       | Títulos, expresiones de fecha y la carga de la propuesta solo existen cifrados; la auditoría guarda propuesta y código, nunca texto                                                                            | SEC-LOG-01 (`sqlite.test.ts`, `capture-turn.test.ts`)                |
+| Migraciones               | `0002` y `0003` no tocan tablas anteriores; una base del PR-2 conserva sus borradores                                                                                                                          | `sqlite.test.ts`                                                     |
+
+### Límites de confianza nuevos
+
+- **Calendario.** El núcleo solo conoce `CalendarPort`; lo que devuelva el calendario se trata como
+  dato no confiable: un evento solo se da por hecho si su `jv_hash` coincide con el de la propuesta.
+- **Calendario simulado en disco.** Con `--db` se guarda en `<base>.calendario`, cifrado con AES-256-GCM
+  y la misma clave maestra, ligado a la instalación. Un archivo alterado o de otra clave no se abre.
+- **Fallos inyectables.** `after_insert`, `timeout` y `network_down` solo existen en `calendar-fake` y se
+  activan desde el simulador o desde las pruebas; ninguna configuración puede activarlos.
+
+### Riesgos aceptados y pendientes
+
+- El calendario simulado en disco no tiene bloqueo entre procesos: dos escritores a la vez pueden
+  pisarse. Es una herramienta de demostración.
+- La salida de `jarvis calendar list` y del simulador muestra los títulos en la terminal, que es su
+  función; no se guardan en la auditoría ni en los registros.
+- Una acción que sale de la cola por `reintentos_agotados` queda `incierta` hasta que el calendario
+  responda a la reconciliación; mientras tanto no se ejecuta nada.
+- Falta, en otros PRs: Google Calendar real y su verificación contra el servicio (PR-5), eliminar y
+  editar eventos con `etag` aprobado (PR-10), varias tareas con IA (PR-11) y las épocas del puente y
+  del runner (PR-13 y PR-16).
+- El CI en Ubuntu y Windows se comprueba al abrir el PR; hasta entonces solo se probó en local.

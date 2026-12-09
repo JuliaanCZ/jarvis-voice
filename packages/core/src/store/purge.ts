@@ -10,6 +10,10 @@ const DAY = 24 * HOUR;
 export const DISCARDED_RETENTION_MS = DAY;
 export const SENT_CONTENT_RETENTION_MS = DAY;
 export const AUTHORIZATION_RETENTION_MS = 30 * DAY;
+/** La propuesta pierde su contenido (no su hash) y la aprobación se borra (plan §8.7). */
+export const PROPOSAL_RETENTION_MS = 30 * DAY;
+/** Una captura cerrada, descartada o vencida ya no tiene contenido: sus metadatos duran un día. */
+export const CLOSED_CAPTURE_RETENTION_MS = DAY;
 
 export interface Retention {
   /** Inactividad máxima de un borrador abierto o de un pedido por confirmar. */
@@ -39,7 +43,23 @@ function expired(draft: Draft, jobs: Job[], now: number, retention: Retention): 
   return now - lastChange >= SENT_CONTENT_RETENTION_MS ? [] : null;
 }
 
-/** Devuelve cuántos borradores perdieron su contenido. */
+/** Una captura abierta e inactiva pierde su contenido; devuelve cuántas. */
+function purgeCaptures(tx: StoreTransaction, now: number, retention: Retention): number {
+  let purged = 0;
+  for (const capture of tx.listCaptures()) {
+    if (capture.status !== 'abierta' || now - capture.updatedAt < retention.draftHours * HOUR) {
+      continue;
+    }
+    tx.saveCapture({ ...capture, status: 'vencida', items: [], prompt: null, updatedAt: now });
+    tx.audit({ at: now, event: 'purga', draftId: null, jobId: null, code: 'captura' });
+    purged += 1;
+  }
+  // `+ 1`: al cumplirse el plazo exacto ya se borra, igual que el resto de la purga.
+  tx.deleteClosedCapturesBefore(now - CLOSED_CAPTURE_RETENTION_MS + 1);
+  return purged;
+}
+
+/** Devuelve cuántos borradores y capturas perdieron su contenido. */
 export function purge(
   tx: StoreTransaction,
   now: number,
@@ -70,6 +90,13 @@ export function purge(
     tx.audit({ at: now, event: 'purga', draftId: draft.id, jobId: null, code: draft.status });
     purged += 1;
   }
+  purged += purgeCaptures(tx, now, retention);
+  for (const proposal of tx.listProposals()) {
+    if (proposal.payload !== null && now - proposal.createdAt >= PROPOSAL_RETENTION_MS) {
+      tx.updateProposal({ ...proposal, payload: null, updatedAt: now });
+    }
+  }
+  tx.deleteApprovalsBefore(now - PROPOSAL_RETENTION_MS + 1);
   tx.deleteExpiredSeen(now);
   tx.deleteAuditBefore(now - retention.auditDays * DAY);
   tx.deleteAuthorizationsBefore(now - AUTHORIZATION_RETENTION_MS);

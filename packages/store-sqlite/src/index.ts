@@ -5,19 +5,26 @@ import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import {
   assertSynchronous,
   draftContent,
+  parsePayload,
   StoreConflictError,
+  type Action,
+  type Approval,
   type AuditEntry,
   type Authorization,
+  type Capture,
   type Draft,
   type Epoch,
   type Fragment,
   type Job,
+  type Proposal,
   type Store,
   type StoreTransaction,
 } from '@jarvis/core';
 import { deriveKeys, type KeyProvider, type Keys } from '@jarvis/security';
 
-const SCHEMA_VERSION = 1;
+/** Cada migración sube `user_version` en uno; la lista no se reordena ni se edita. */
+const MIGRATIONS = ['0001_init.sql', '0002_captura.sql', '0003_acciones.sql'] as const;
+const SCHEMA_VERSION = MIGRATIONS.length;
 const KEY_CHECK = 'jarvis';
 const SQLITE_CONSTRAINT = 19;
 
@@ -25,6 +32,8 @@ export interface SqliteStoreOptions {
   file: string;
   installationId: string;
   keyProvider: KeyProvider;
+  /** Solo para probar migraciones: crea una base de una versión anterior. */
+  maxSchemaVersion?: number;
 }
 
 type Row = Record<string, unknown>;
@@ -32,15 +41,20 @@ const text = (value: unknown) => value as string;
 const number = (value: unknown) => value as number;
 const nullable = <T>(value: unknown) => value as T | null;
 
-function migrate(db: DatabaseSync): void {
+function migrate(db: DatabaseSync, target: number): void {
   const current = number(db.prepare('PRAGMA user_version').get()?.['user_version']);
-  if (current === SCHEMA_VERSION) return;
-  if (current !== 0) throw new StoreConflictError(`versión de esquema desconocida: ${current}`);
-  const sql = readFileSync(new URL('../migrations/0001_init.sql', import.meta.url), 'utf8');
-  inTransaction(db, () => {
-    db.exec(sql);
-    db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
-  });
+  if (current > SCHEMA_VERSION) {
+    throw new StoreConflictError(`versión de esquema desconocida: ${current}`);
+  }
+  // Cada migración se aplica en su propia transacción: una que falle no deja la base a medias.
+  for (let version = current + 1; version <= Math.min(target, SCHEMA_VERSION); version += 1) {
+    const file = MIGRATIONS[version - 1]!;
+    const sql = readFileSync(new URL(`../migrations/${file}`, import.meta.url), 'utf8');
+    inTransaction(db, () => {
+      db.exec(sql);
+      db.exec(`PRAGMA user_version = ${version}`);
+    });
+  }
 }
 
 function inTransaction<T>(db: DatabaseSync, work: () => T): T {
@@ -171,6 +185,84 @@ function transactionOn(
     job.updatedAt,
   ];
 
+  const captureContext = (id: string) => ({
+    installationId,
+    table: 'captures',
+    column: 'state',
+    id,
+  });
+  const proposalContext = (id: string) => ({
+    installationId,
+    table: 'proposals',
+    column: 'payload',
+    id,
+  });
+
+  const toCapture = (row: Row): Capture => {
+    const id = text(row['id']);
+    const prompt = nullable<string>(row['last_prompt']);
+    const state = JSON.parse(
+      keys.cipher.decrypt(row['state'] as Uint8Array, captureContext(id)),
+    ) as Pick<Capture, 'items'>;
+    return {
+      id,
+      owner: text(row['principal_id']),
+      status: row['status'] as Capture['status'],
+      version: number(row['version']),
+      items: state.items,
+      prompt: prompt === null ? null : (JSON.parse(prompt) as Capture['prompt']),
+      createdAt: number(row['created_at']),
+      updatedAt: number(row['updated_at']),
+    };
+  };
+
+  const toProposal = (row: Row): Proposal => {
+    const id = text(row['id']);
+    const payload = nullable<Uint8Array>(row['payload']);
+    return {
+      id,
+      owner: text(row['principal_id']),
+      type: row['type'] as Proposal['type'],
+      payload:
+        payload === null ? null : parsePayload(keys.cipher.decrypt(payload, proposalContext(id))),
+      payloadHash: text(row['payload_hash']),
+      dedupeKey: text(row['dedupe_key']),
+      destination: text(row['destination']),
+      createdAt: number(row['created_at']),
+      updatedAt: number(row['updated_at']),
+    };
+  };
+
+  const toAction = (row: Row): Action => ({
+    id: text(row['id']),
+    owner: text(row['principal_id']),
+    type: row['type'] as Action['type'],
+    proposalId: text(row['proposal_id']),
+    approvalId: text(row['approval_id']),
+    eventId: text(row['event_id']),
+    status: row['status'] as Action['status'],
+    attempts: number(row['attempts']),
+    epoch: nullable<string>(row['epoch']),
+    errorCode: nullable<string>(row['error_code']),
+    retryAt: nullable<number>(row['retry_at']),
+    createdAt: number(row['created_at']),
+    updatedAt: number(row['updated_at']),
+  });
+
+  const toApproval = (row: Row): Approval => ({
+    id: text(row['id']),
+    owner: text(row['principal_id']),
+    proposalId: text(row['proposal_id']),
+    payloadHash: text(row['payload_hash']),
+    destination: text(row['destination']),
+    channel: row['channel'] as Approval['channel'],
+    epoch: text(row['epoch']),
+    sessionHash: text(row['session_hash']),
+    authorizedAt: number(row['authorized_at']),
+    expiresAt: number(row['expires_at']),
+    consumedAt: nullable<number>(row['consumed_at']),
+  });
+
   const toAuthorization = (row: Row): Authorization => ({
     id: text(row['id']),
     jobId: text(row['job_id']),
@@ -291,6 +383,203 @@ function transactionOn(
       if (changed === 0) throw new StoreConflictError('trabajo inexistente');
     },
 
+    getCapture(id) {
+      const row = get(
+        'SELECT * FROM captures WHERE installation_id = ? AND id = ?',
+        installationId,
+        id,
+      );
+      return row && toCapture(row);
+    },
+    listCaptures(owner) {
+      return all(
+        `SELECT * FROM captures WHERE installation_id = ? AND principal_id = coalesce(?, principal_id)
+         ORDER BY updated_at DESC, created_at DESC, rowid DESC`,
+        installationId,
+        owner ?? null,
+      ).map(toCapture);
+    },
+    saveCapture(capture) {
+      run(
+        `INSERT INTO captures (installation_id, id, principal_id, status, version, state,
+           last_prompt, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (installation_id, id) DO UPDATE SET
+           status = excluded.status, version = excluded.version, state = excluded.state,
+           last_prompt = excluded.last_prompt, updated_at = excluded.updated_at`,
+        installationId,
+        capture.id,
+        capture.owner,
+        capture.status,
+        capture.version,
+        keys.cipher.encrypt(JSON.stringify({ items: capture.items }), captureContext(capture.id)),
+        capture.prompt && JSON.stringify(capture.prompt),
+        capture.createdAt,
+        capture.updatedAt,
+      );
+    },
+    deleteClosedCapturesBefore: (time) =>
+      run(
+        "DELETE FROM captures WHERE installation_id = ? AND status <> 'abierta' AND updated_at < ?",
+        installationId,
+        time,
+      ),
+
+    getProposal(id) {
+      const row = get(
+        'SELECT * FROM proposals WHERE installation_id = ? AND id = ?',
+        installationId,
+        id,
+      );
+      return row && toProposal(row);
+    },
+    listProposals(owner) {
+      return all(
+        `SELECT * FROM proposals WHERE installation_id = ? AND principal_id = coalesce(?, principal_id)
+         ORDER BY rowid`,
+        installationId,
+        owner ?? null,
+      ).map(toProposal);
+    },
+    insertProposal(p) {
+      run(
+        'INSERT INTO proposals VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        installationId,
+        p.id,
+        p.owner,
+        p.type,
+        p.payload && keys.cipher.encrypt(JSON.stringify(p.payload), proposalContext(p.id)),
+        p.payloadHash,
+        p.dedupeKey,
+        p.destination,
+        p.createdAt,
+        p.updatedAt,
+      );
+    },
+    updateProposal(p) {
+      const changed = run(
+        `UPDATE proposals SET payload = ?, payload_hash = ?, dedupe_key = ?, destination = ?,
+           updated_at = ? WHERE installation_id = ? AND id = ?`,
+        p.payload && keys.cipher.encrypt(JSON.stringify(p.payload), proposalContext(p.id)),
+        p.payloadHash,
+        p.dedupeKey,
+        p.destination,
+        p.updatedAt,
+        installationId,
+        p.id,
+      );
+      if (changed === 0) throw new StoreConflictError('propuesta inexistente');
+    },
+
+    getAction(id) {
+      const row = get(
+        'SELECT * FROM actions WHERE installation_id = ? AND id = ?',
+        installationId,
+        id,
+      );
+      return row && toAction(row);
+    },
+    getActionByProposal(proposalId) {
+      const row = get(
+        'SELECT * FROM actions WHERE installation_id = ? AND proposal_id = ?',
+        installationId,
+        proposalId,
+      );
+      return row && toAction(row);
+    },
+    listActions(owner) {
+      return all(
+        `SELECT * FROM actions WHERE installation_id = ? AND principal_id = coalesce(?, principal_id)
+         ORDER BY rowid`,
+        installationId,
+        owner ?? null,
+      ).map(toAction);
+    },
+    insertAction(a) {
+      run(
+        'INSERT INTO actions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        installationId,
+        a.id,
+        a.owner,
+        a.type,
+        a.proposalId,
+        a.approvalId,
+        a.eventId,
+        a.status,
+        a.attempts,
+        a.epoch,
+        a.errorCode,
+        a.retryAt,
+        a.createdAt,
+        a.updatedAt,
+      );
+    },
+    updateAction(a) {
+      const changed = run(
+        `UPDATE actions SET approval_id = ?, status = ?, attempts = ?, epoch = ?, error_code = ?,
+           retry_at = ?, updated_at = ? WHERE installation_id = ? AND id = ?`,
+        a.approvalId,
+        a.status,
+        a.attempts,
+        a.epoch,
+        a.errorCode,
+        a.retryAt,
+        a.updatedAt,
+        installationId,
+        a.id,
+      );
+      if (changed === 0) throw new StoreConflictError('acción inexistente');
+    },
+
+    getApproval(id) {
+      const row = get(
+        'SELECT * FROM approvals WHERE installation_id = ? AND id = ?',
+        installationId,
+        id,
+      );
+      return row && toApproval(row);
+    },
+    listApprovals(proposalId) {
+      return all(
+        `SELECT * FROM approvals WHERE installation_id = ? AND proposal_id = coalesce(?, proposal_id)
+         ORDER BY rowid`,
+        installationId,
+        proposalId ?? null,
+      ).map(toApproval);
+    },
+    insertApproval(a) {
+      run(
+        'INSERT INTO approvals VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        installationId,
+        a.id,
+        a.owner,
+        a.proposalId,
+        a.payloadHash,
+        a.destination,
+        a.channel,
+        a.epoch,
+        a.sessionHash,
+        a.authorizedAt,
+        a.expiresAt,
+        a.consumedAt,
+      );
+    },
+    updateApproval(a) {
+      const changed = run(
+        'UPDATE approvals SET consumed_at = ? WHERE installation_id = ? AND id = ?',
+        a.consumedAt,
+        installationId,
+        a.id,
+      );
+      if (changed === 0) throw new StoreConflictError('aprobación inexistente');
+    },
+    deleteApprovalsBefore: (time) =>
+      run(
+        'DELETE FROM approvals WHERE installation_id = ? AND authorized_at < ?',
+        installationId,
+        time,
+      ),
+
     insertAuthorization(a) {
       run(
         'INSERT INTO authorizations VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
@@ -375,28 +664,36 @@ function transactionOn(
       ),
 
     audit(entry) {
+      // Sin propuesta se usa el INSERT de siempre: también sirve en una base sin la columna.
+      const withProposal = entry.proposalId != null;
       run(
-        `INSERT INTO audit_log (installation_id, at, event, draft_id, job_id, code)
-         VALUES (?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO audit_log (installation_id, at, event, draft_id, job_id, code${
+          withProposal ? ', proposal_id' : ''
+        }) VALUES (?, ?, ?, ?, ?, ?${withProposal ? ', ?' : ''})`,
         installationId,
         entry.at,
         entry.event,
         entry.draftId,
         entry.jobId,
         entry.code,
+        ...(withProposal ? [entry.proposalId!] : []),
       );
     },
     listAudit() {
       return all(
         'SELECT * FROM audit_log WHERE installation_id = ? ORDER BY seq',
         installationId,
-      ).map((row): AuditEntry => ({
-        at: number(row['at']),
-        event: row['event'] as AuditEntry['event'],
-        draftId: nullable<string>(row['draft_id']),
-        jobId: nullable<string>(row['job_id']),
-        code: nullable<string>(row['code']),
-      }));
+      ).map((row): AuditEntry => {
+        const proposalId = nullable<string>(row['proposal_id']);
+        return {
+          at: number(row['at']),
+          event: row['event'] as AuditEntry['event'],
+          draftId: nullable<string>(row['draft_id']),
+          jobId: nullable<string>(row['job_id']),
+          code: nullable<string>(row['code']),
+          ...(proposalId == null ? {} : { proposalId }),
+        };
+      });
     },
     deleteAuditBefore: (time) =>
       run('DELETE FROM audit_log WHERE installation_id = ? AND at < ?', installationId, time),
@@ -414,7 +711,7 @@ export async function openSqliteStore(options: SqliteStoreOptions): Promise<Stor
       PRAGMA synchronous = FULL;
       PRAGMA secure_delete = ON;
       PRAGMA foreign_keys = ON;`);
-    migrate(db);
+    migrate(db, options.maxSchemaVersion ?? SCHEMA_VERSION);
     checkKey(db, installationId, keys);
   } catch (error) {
     db.close();

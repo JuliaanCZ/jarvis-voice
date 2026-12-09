@@ -8,7 +8,15 @@ import { DecryptionError, KeyUnavailableError, MemoryKeyProvider } from '@jarvis
 import { afterAll, describe, expect, it } from 'vitest';
 
 import { describePurgeContract } from '../../core/test/purge-contract.js';
-import { describeStoreContract, sampleDraft } from '../../core/test/store-contract.js';
+import {
+  describeStoreContract,
+  sampleAction,
+  sampleApproval,
+  sampleCapture,
+  sampleDraft,
+  samplePayload,
+  sampleProposal,
+} from '../../core/test/store-contract.js';
 import { openSqliteStore } from '../src/index.js';
 
 const installationId = 'jv-demodemodemodemodemodemode';
@@ -143,5 +151,142 @@ describe('sqlite: persistencia y cifrado', () => {
     expect(() => late!()).toThrow('ya terminó');
     expect(await store.transaction((tx) => tx.currentEpoch())).toBeUndefined();
     await store.close();
+  });
+});
+
+describe('sqlite: captura guiada, propuestas y migración', () => {
+  it('SEC-LOG-01: el título dictado y la carga de la propuesta no aparecen en los archivos', async () => {
+    const directory = newDirectory();
+    const file = join(directory, 'jarvis.db');
+    const store = await openSqliteStore({ file, installationId, keyProvider: await newKey() });
+    const capture = sampleCapture('c-1');
+    capture.items[0]!.title = `${canary} título`;
+    capture.items[0]!.dateExpression = `${canary} fecha`;
+    const proposal = sampleProposal('r-1');
+    proposal.payload = samplePayload(`${canary} propuesta`);
+    await store.transaction((tx) => {
+      tx.ensurePrincipal('hash-1', 'p-1', 1);
+      tx.saveCapture(capture);
+      tx.insertProposal(proposal);
+    });
+    expect(await store.transaction((tx) => tx.getCapture('c-1')?.items[0]?.title)).toContain(
+      canary,
+    );
+    await store.close();
+    expect(contains(filesIn(directory), canary)).toBe(false);
+  });
+
+  it('la purga sobrescribe también la carga cifrada de una propuesta', async () => {
+    const directory = newDirectory();
+    const file = join(directory, 'jarvis.db');
+    const keyProvider = await newKey();
+    const store = await openSqliteStore({ file, installationId, keyProvider });
+    await store.transaction((tx) => {
+      tx.ensurePrincipal('hash-1', 'p-1', 1);
+      tx.insertProposal(sampleProposal('r-1'));
+    });
+    await store.transaction((tx) => tx.updateProposal({ ...sampleProposal('r-1'), payload: null }));
+    await store.close();
+    const db = new DatabaseSync(file);
+    const row = db.prepare('SELECT payload FROM proposals').get();
+    db.close();
+    expect(row?.['payload']).toBeNull();
+  });
+
+  it('una carga movida a otra propuesta no se descifra', async () => {
+    const directory = newDirectory();
+    const file = join(directory, 'jarvis.db');
+    const keyProvider = await newKey();
+    const store = await openSqliteStore({ file, installationId, keyProvider });
+    await store.transaction((tx) => {
+      tx.ensurePrincipal('hash-1', 'p-1', 1);
+      tx.insertProposal(sampleProposal('r-1'));
+      tx.insertProposal(sampleProposal('r-2'));
+    });
+    const db = new DatabaseSync(file);
+    db.exec(
+      "UPDATE proposals SET payload = (SELECT payload FROM proposals WHERE id = 'r-1') WHERE id = 'r-2'",
+    );
+    db.close();
+    await expect(store.transaction((tx) => tx.getProposal('r-2'))).rejects.toThrow(DecryptionError);
+    await store.close();
+  });
+
+  it('una base del PR-2 se abre, conserva sus borradores y estrena las tablas nuevas', async () => {
+    const directory = newDirectory();
+    const file = join(directory, 'jarvis.db');
+    const keyProvider = await newKey();
+    // La base tal como la dejaba el PR-2: solo la migración 0001.
+    const old = await openSqliteStore({ file, installationId, keyProvider, maxSchemaVersion: 1 });
+    const draft = sampleDraft('b-1');
+    draft.fragments[0]!.text = `${canary} del PR-2`;
+    await old.transaction((tx) => {
+      tx.ensurePrincipal('hash-1', 'p-1', 1);
+      tx.saveDraft(draft);
+      tx.insertEpoch({ id: 'e-1', startedAt: 1, reason: 'arranque' });
+      tx.audit({ at: 5, event: 'borrador_abierto', draftId: 'b-1', jobId: null, code: null });
+    });
+    await old.close();
+    const before = new DatabaseSync(file);
+    expect(before.prepare('PRAGMA user_version').get()?.['user_version']).toBe(1);
+    expect(
+      before.prepare("SELECT name FROM sqlite_master WHERE name = 'captures'").get(),
+    ).toBeUndefined();
+    before.close();
+
+    const store = await openSqliteStore({ file, installationId, keyProvider });
+    expect(await store.transaction((tx) => tx.getDraft('b-1'))).toEqual(draft);
+    expect(await store.transaction((tx) => tx.currentEpoch()?.id)).toBe('e-1');
+    expect(await store.transaction((tx) => tx.listAudit())).toEqual([
+      { at: 5, event: 'borrador_abierto', draftId: 'b-1', jobId: null, code: null },
+    ]);
+    await store.transaction((tx) => {
+      tx.saveCapture(sampleCapture('c-1'));
+      tx.insertProposal(sampleProposal('r-1'));
+      tx.insertApproval(sampleApproval('v-1', 'r-1'));
+    });
+    await store.close();
+
+    const after = new DatabaseSync(file);
+    expect(after.prepare('PRAGMA user_version').get()?.['user_version']).toBe(3);
+    after.close();
+    // Y se puede volver a abrir sin repetir la migración.
+    const again = await openSqliteStore({ file, installationId, keyProvider });
+    expect(await again.transaction((tx) => tx.getApproval('v-1')?.proposalId)).toBe('r-1');
+    expect(await again.transaction((tx) => tx.getDraft('b-1'))).toEqual(draft);
+    await again.close();
+  });
+
+  it('una base de la versión 2 conserva capturas, propuestas y aprobaciones y estrena las acciones', async () => {
+    const directory = newDirectory();
+    const file = join(directory, 'jarvis.db');
+    const keyProvider = await newKey();
+    const old = await openSqliteStore({ file, installationId, keyProvider, maxSchemaVersion: 2 });
+    const capture = sampleCapture('c-1');
+    capture.items[0]!.title = `${canary} de la versión 2`;
+    await old.transaction((tx) => {
+      tx.ensurePrincipal('hash-1', 'p-1', 1);
+      tx.saveCapture(capture);
+      tx.insertProposal(sampleProposal('r-1'));
+      tx.insertApproval(sampleApproval('v-1', 'r-1'));
+    });
+    await old.close();
+    const before = new DatabaseSync(file);
+    expect(before.prepare('PRAGMA user_version').get()?.['user_version']).toBe(2);
+    expect(
+      before.prepare("SELECT name FROM sqlite_master WHERE name = 'actions'").get(),
+    ).toBeUndefined();
+    before.close();
+
+    const store = await openSqliteStore({ file, installationId, keyProvider });
+    expect(await store.transaction((tx) => tx.getCapture('c-1'))).toEqual(capture);
+    expect(await store.transaction((tx) => tx.getProposal('r-1'))).toEqual(sampleProposal('r-1'));
+    expect(await store.transaction((tx) => tx.getApproval('v-1')?.proposalId)).toBe('r-1');
+    await store.transaction((tx) => tx.insertAction(sampleAction('x-1', 'r-1')));
+    expect(await store.transaction((tx) => tx.getAction('x-1')?.status)).toBe('pendiente');
+    await store.close();
+    const after = new DatabaseSync(file);
+    expect(after.prepare('PRAGMA user_version').get()?.['user_version']).toBe(3);
+    after.close();
   });
 });

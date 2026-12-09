@@ -1,4 +1,7 @@
 /** Puerto de almacenamiento. Cada instancia pertenece a una sola instalación. */
+import type { Capture } from '../calendar/capture.js';
+import type { Approval, Proposal } from '../calendar/proposal.js';
+import type { Action } from '../outbox/action.js';
 import type { Draft } from '../draft/draft.js';
 import type { Job } from '../draft/job.js';
 import type { Authorization } from '../runtime/authorization.js';
@@ -18,7 +21,19 @@ export type AuditEvent =
   | 'entrada_tardia'
   | 'solicitud_repetida'
   | 'epoca_nueva'
-  | 'purga';
+  | 'purga'
+  | 'captura_abierta'
+  | 'captura_descartada'
+  | 'confirmacion_rechazada'
+  | 'propuesta_aprobada'
+  | 'duplicado_detectado'
+  | 'accion_encolada'
+  | 'accion_enviada'
+  | 'accion_incierta'
+  | 'accion_hecha'
+  | 'accion_requiere_aprobacion'
+  | 'accion_cancelada_por_usuario'
+  | 'accion_fallida';
 
 /** Solo metadatos (§8.7): no hay ningún campo donde quepa texto dictado o una clave. */
 export interface AuditEntry {
@@ -26,6 +41,8 @@ export interface AuditEntry {
   event: AuditEvent;
   draftId: string | null;
   jobId: string | null;
+  /** Una propuesta de calendario, por su identificador aleatorio. */
+  proposalId?: string | null;
   /** Código enumerado: motivo de un error o de una época. */
   code: string | null;
 }
@@ -53,6 +70,36 @@ export interface StoreTransaction {
   /** Rechaza un identificador o una clave de idempotencia repetidos. */
   insertJob(job: Job): void;
   updateJob(job: Job): void;
+
+  getCapture(id: string): Capture | undefined;
+  /** Del actualizado más recientemente al más antiguo. */
+  listCaptures(owner?: string): Capture[];
+  /** Inserta o reemplaza. Rechaza una segunda captura abierta de la misma persona. */
+  saveCapture(capture: Capture): void;
+  /** Borra las capturas ya cerradas, descartadas o vencidas que no cambian desde `time`. */
+  deleteClosedCapturesBefore(time: number): number;
+
+  getProposal(id: string): Proposal | undefined;
+  /** En orden de creación. */
+  listProposals(owner?: string): Proposal[];
+  /** Rechaza un identificador repetido. */
+  insertProposal(proposal: Proposal): void;
+  updateProposal(proposal: Proposal): void;
+
+  getApproval(id: string): Approval | undefined;
+  /** En orden de creación. */
+  listApprovals(proposalId?: string): Approval[];
+  insertApproval(approval: Approval): void;
+  updateApproval(approval: Approval): void;
+  deleteApprovalsBefore(time: number): number;
+
+  getAction(id: string): Action | undefined;
+  getActionByProposal(proposalId: string): Action | undefined;
+  /** En orden de creación. */
+  listActions(owner?: string): Action[];
+  /** Rechaza un identificador, una propuesta o un identificador de evento repetidos. */
+  insertAction(action: Action): void;
+  updateAction(action: Action): void;
 
   insertAuthorization(authorization: Authorization): void;
   updateAuthorization(authorization: Authorization): void;

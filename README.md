@@ -38,10 +38,11 @@ El simulador se explica en [la guía](docs/setup/simulador.md).
 | `pnpm jarvis config validate [--strict][--json]` | Valida una configuración (`--file`)   |
 | `pnpm jarvis doctor`                             | Revisa el entorno, en solo lectura    |
 | `pnpm jarvis simulate [--script <archivo>]`      | Probar el diálogo en la terminal      |
+| `pnpm jarvis calendar list [--db <ruta>]`        | Listar el calendario simulado         |
 | `pnpm jarvis keys init --backend dpapi`          | Crear la clave maestra en Windows     |
 
 Códigos de salida de `config validate`: 0 válida, 1 inválida, 2 archivo ilegible o argumentos
-incorrectos. `simulate` y `keys init` usan 0 bien, 1 clave o almacenamiento no disponible, 2 argumentos
+incorrectos. `simulate`, `calendar list` y `keys init` usan 0 bien, 1 clave o almacenamiento no disponible, 2 argumentos
 incorrectos o guion ilegible.
 
 Para tu configuración, copia `config/jarvis.config.example.yaml` como `jarvis.config.yaml`. Ese archivo
