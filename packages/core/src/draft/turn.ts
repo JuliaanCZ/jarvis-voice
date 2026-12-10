@@ -129,7 +129,7 @@ type Lookups = ReadonlyMap<string, boolean | 'desconocido'>;
 /** Cuánto se recuerda un `requestId` ya atendido: una copia que llegue después no tiene efecto. */
 export const SEEN_TTL_MS = 10 * 60_000;
 /** Órdenes que no cambian nada o solo retiran preguntas: se atienden aunque lleguen tarde. */
-const HARMLESS: ReadonlySet<Command> = new Set(['cancelar', 'ayuda', 'respuesta_suelta']);
+const HARMLESS: ReadonlySet<Command> = new Set(['cancelar', 'ayuda', 'respuesta_suelta', 'estado']);
 
 const say = (respuesta: string, ...efectos: Efecto[]): Salida => ({ respuesta, efectos });
 
@@ -417,6 +417,8 @@ class Turn {
         return this.#cancel();
       case 'reintentar':
         return this.#unlessCapture(() => this.#retry());
+      case 'estado':
+        return this.#orderStatus();
       case 'ayuda':
         return say(replies.help);
       case 'respuesta_suelta':
@@ -1152,6 +1154,44 @@ class Turn {
       intento: job.attempt,
       reconfirmado,
     });
+  }
+
+  /** El estado del último pedido de esta persona. Solo lee: no cambia nada ni envía nada. */
+  #orderStatus(): Salida {
+    const job = this.#latestJob();
+    if (!job) return say(replies.noOrder);
+    const name = this.#name(job.provider);
+    const at = new Intl.DateTimeFormat('es-US', {
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+      timeZone: this.options.timeZone,
+    }).format(job.authorizedAt);
+    switch (job.status) {
+      case 'en_cola':
+        return say(replies.orderQueued(name, at));
+      case 'ejecutando':
+        return say(replies.orderRunning(name, at));
+      case 'hecho':
+        return say(replies.orderDone(name, at));
+      case 'fallido':
+        return say(replies.orderFailed(name, at));
+      case 'cupo_agotado':
+        return say(replies.orderQuota(name, at));
+      case 'interrumpido':
+        return say(replies.interruptedNotice(name, at));
+      case 'necesita_datos':
+        return say(replies.orderNeedsData(name, at));
+      case 'cancelado':
+        return say(replies.orderCancelled(name, at));
+      case 'requiere_confirmacion':
+      case 'caducado':
+        return say(
+          job.errorCode === PROVIDER_DISABLED
+            ? replies.providerStoppedNotice(name, at)
+            : replies.orderWaiting(name, at),
+        );
+    }
   }
 
   /** Solo prepara el intento: autoriza el «listo, procesa» siguiente. */

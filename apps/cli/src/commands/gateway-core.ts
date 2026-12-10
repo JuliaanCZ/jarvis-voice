@@ -1,6 +1,7 @@
 /** El núcleo conectado al gateway: reloj del sistema, calendario simulado y ejecutor ficticio. */
 import { randomUUID } from 'node:crypto';
 
+import { FakeAiExecutor } from '@jarvis/ai-fake';
 import type { JarvisConfig } from '@jarvis/config';
 import {
   createTurno,
@@ -14,12 +15,14 @@ import {
 } from '@jarvis/core';
 
 import type { CalendarBinding } from './calendar-binding.js';
-import { isEnabledIn, providerCatalog } from './providers.js';
+import { fakeAiSettings, isEnabledIn, providerCatalog } from './providers.js';
 
 export interface GatewayCore {
   turno(entrada: Entrada): Promise<Salida>;
   /** Cada 5 s: detecta suspensiones, vence lo caducado y atiende las colas. */
   tick(): Promise<void>;
+  /** Espera a que termine lo que ya se envió al ejecutor. Para pruebas y para detenerse limpio. */
+  settled(): Promise<void>;
   deps: CoreDependencies;
 }
 
@@ -31,6 +34,8 @@ export interface GatewayCoreSettings {
   now?: () => number;
   /** Lo que se espera al calendario dentro de un turno (§5.4); por omisión 2,5 s. */
   budgetMs?: number;
+  /** El ejecutor de IA; por omisión el simulado de `testing.fakeAi` (solo pruebas). */
+  executor?: Executor;
 }
 
 /** El Echo no espera más: pasado esto la acción queda incierta y se verifica después. */
@@ -41,12 +46,6 @@ const PENDING_REPLY =
 const REFUSED_REPLY =
   'No pude guardarlo en tu calendario. Revisa Jarvis en tu computadora y vuelve a dictarlo.';
 
-/**
- * El ejecutor es ficticio hasta que lleguen los proveedores reales: no hace nada fuera del
- * proceso y no registra el contenido.
- */
-const executor: Executor = { ejecutar: async () => 'hecho' };
-
 export async function createGatewayCore(settings: GatewayCoreSettings): Promise<GatewayCore> {
   const { store, config, binding } = settings;
   const deps: CoreDependencies = {
@@ -56,6 +55,11 @@ export async function createGatewayCore(settings: GatewayCoreSettings): Promise<
     fingerprint: settings.fingerprint,
   };
   const providers = providerCatalog(config);
+  // El ejecutor es simulado hasta que lleguen los proveedores reales (PR-8): no hace nada fuera
+  // del proceso y no registra el contenido. Sin `testing.fakeAi` ninguna vía está habilitada y no
+  // se le envía nada.
+  const executor: Executor =
+    settings.executor ?? new FakeAiExecutor({ delayMs: fakeAiSettings(config).delayMs });
   const runtime = new Runtime(deps, {
     jobTimeoutMs: config.limits.jobTimeoutSec * 1000,
     providerEnabled: isEnabledIn(providers),
@@ -86,8 +90,26 @@ export async function createGatewayCore(settings: GatewayCoreSettings): Promise<
     },
   });
 
+  /**
+   * Los envíos a la IA no frenan a Alexa: se lanzan y el turno responde sin esperarlos. Cada
+   * lanzamiento toma un trabajo con la toma atómica, así que aunque haya varios en marcha solo uno
+   * ejecuta a la vez y cada intento autorizado sale una sola vez.
+   */
+  const dispatches = new Set<Promise<void>>();
+  function launch(): void {
+    const run: Promise<void> = runtime
+      .despachar(executor)
+      .then(
+        () => undefined,
+        // Un fallo del almacenamiento no debe tumbar el proceso; el mantenimiento lo reintenta.
+        () => undefined,
+      )
+      .finally(() => dispatches.delete(run));
+    dispatches.add(run);
+  }
+
   async function drain(signal?: AbortSignal): Promise<void> {
-    await runtime.despachar(executor);
+    launch();
     await outbox.procesar(signal ? { signal } : {});
     binding.save();
   }
@@ -128,6 +150,9 @@ export async function createGatewayCore(settings: GatewayCoreSettings): Promise<
     async tick() {
       await runtime.tick();
       await drain();
+    },
+    async settled() {
+      while (dispatches.size > 0) await Promise.all([...dispatches]);
     },
   };
 }

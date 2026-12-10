@@ -19,6 +19,7 @@ import {
   type CoreDependencies,
   type ExecutionRequest,
   type ExecutionResult,
+  type Executor,
 } from '../src/runtime/runtime.js';
 import type { Store } from '../src/store/port.js';
 
@@ -133,6 +134,8 @@ export async function harness(settings: { store?: Store; options?: Partial<TurnO
           return state.result;
         },
       }),
+    /** Despacha con otro ejecutor (un espía con retardo, por ejemplo). */
+    dispatchWith: (executor: Executor) => runtime.despachar(executor),
     jobs: () => store.transaction((tx) => tx.listJobs()),
     captures: () => store.transaction((tx) => tx.listCaptures()),
     proposals: () => store.transaction((tx) => tx.listProposals()),

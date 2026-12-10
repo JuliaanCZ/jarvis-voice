@@ -18,8 +18,8 @@ export const replies = {
   late: 'Eso tardó demasiado en llegar y no hice nada. Repítelo.',
   help:
     'Dicta lo que necesitas. Puedes decir «borra lo último», «corrige lo último», ' +
-    '«¿qué entendiste?», «continúa», «cancela», «descarta el borrador», «reintenta» ' +
-    'o «listo, procesa». Para el calendario di «agrega una entrega», «agrega una prueba» ' +
+    '«¿qué entendiste?», «continúa», «cancela», «descarta el borrador», «reintenta», ' +
+    '«¿cómo va mi pedido?» o «listo, procesa». Para el calendario di «agrega una entrega», «agrega una prueba» ' +
     'o «agrega un bloque de estudio».',
   bareAnswer: '«Sí», «no» y «listo» no envían ni descartan nada. Para enviar di «listo, procesa».',
   silence: '',
@@ -72,6 +72,22 @@ export const replies = {
   providerGone: (name: string) =>
     `Ese pedido era para ${name}, que ya no está habilitado; no envié nada.`,
   received: (name: string) => `Enviado a ${name}. Pregúntame «¿cómo va mi pedido?»`,
+  noOrder: 'No tienes ningún pedido de IA.',
+  orderQueued: (name: string, time: string) =>
+    `Tu pedido a ${name} de las ${time} está en cola; todavía no empezó.`,
+  orderRunning: (name: string, time: string) =>
+    `Tu pedido a ${name} de las ${time} está en curso. Pregúntame de nuevo en un momento.`,
+  orderDone: (name: string, time: string) => `Tu pedido a ${name} de las ${time} ya terminó.`,
+  orderFailed: (name: string, time: string) =>
+    `Tu pedido a ${name} de las ${time} falló. Para otro intento, di «reintenta».`,
+  orderQuota: (name: string, time: string) =>
+    `Tu pedido a ${name} de las ${time} no se hizo: ya no hay cupo disponible. ` +
+    'Para otro intento, di «reintenta».',
+  orderWaiting: (name: string, time: string) =>
+    `Tu pedido a ${name} de las ${time} espera tu confirmación. Di «continúa» para revisarlo.`,
+  orderCancelled: (name: string, time: string) => `Tu pedido a ${name} de las ${time} se canceló.`,
+  orderNeedsData: (name: string, time: string) =>
+    `Tu pedido a ${name} de las ${time} espera tus respuestas.`,
   alreadyInProgress: 'Ese pedido ya se envió; está en curso.',
   alreadyDone: 'Ese pedido ya se envió y terminó.',
   nothingToSend: 'No hay un borrador para enviar.',

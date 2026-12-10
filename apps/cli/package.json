@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "dependencies": {
+    "@jarvis/ai-fake": "workspace:*",
     "@jarvis/alexa": "workspace:*",
     "@jarvis/calendar-fake": "workspace:*",
     "@jarvis/calendar-google": "workspace:*",

@@ -60,3 +60,21 @@ respuestas del modelo, los resúmenes y los tipos de encargo son del PR-7; el ru
    trabajo y la misma clave.
 9. **Perfil.** Recuperar o reintentar conserva el perfil del pedido; un perfil que ya no está en la
    lista cuenta como una vía deshabilitada.
+10. **Cola serial.** Se reutiliza la toma atómica y el `lease_token`: `#claim` no toma un trabajo si hay
+    otro `ejecutando` en la cola local (de cualquier persona), consume la autorización en la misma
+    transacción y solo entonces entrega la solicitud al ejecutor. Por eso varios despachos a la vez
+    nunca duplican un envío. Un resultado que llega con otro lease, después de una interrupción o de un
+    cambio de época se descarta y queda anotado como `resultado_tardio`.
+11. **Alexa no espera al ejecutor.** El gateway lanza `despachar` sin esperarlo; el turno solo espera al
+    calendario (con su plazo de 2,5 s). `settled()` espera lo ya lanzado (pruebas). Un fallo del
+    almacenamiento en ese despacho no tumba el proceso: el mantenimiento de 5 s lo reintenta.
+12. **«¿Cómo va mi pedido?»** es una orden de turno completo, **solo lectura**: informa el estado del
+    último pedido de la persona que pregunta (en cola, en curso, terminado, fallido, sin cupo,
+    interrumpido, esperando confirmación, detenido por vía deshabilitada, cancelado). No revela el texto
+    dictado y, como no cambia nada, se atiende aunque llegue con más de 6 s de retraso. Leer el resumen
+    del resultado es del PR-7.
+13. **IA simulada.** `@jarvis/ai-fake` simula la demora, el final (`hecho`, `fallido`, `cupo_agotado`),
+    la excepción y la ejecución colgada (una desconexión a mitad de un envío). Hace de espía: guarda
+    quién, qué clave, qué intento y cuántos caracteres, nunca el texto. En el gateway la demora usa el
+    tiempo real (`testing.fakeAi.delaySec`); en el simulador usa el tiempo simulado (`/demora`), de modo
+    que los guiones son reproducibles. Con `testing.fakeAi` activo el gateway avisa al arrancar.

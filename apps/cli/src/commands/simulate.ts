@@ -4,6 +4,7 @@
  */
 import { randomUUID } from 'node:crypto';
 
+import { FakeAiExecutor, ManualDelays, type FakeAiEvent } from '@jarvis/ai-fake';
 import type { FakeCalendar, Fault } from '@jarvis/calendar-fake';
 import {
   createTurno,
@@ -17,7 +18,6 @@ import {
   type CoreDependencies,
   type Efecto,
   type Entrada,
-  type Executor,
   type ProviderCatalog,
   type ProviderOption,
   type Store,
@@ -56,6 +56,9 @@ export const SIMULATOR_HELP = `Escribe como si hablaras. Controles del simulador
   /pausar           dejar en cola los trabajos y los guardados en el calendario
   /reanudar         volver a ejecutar las colas
   /fallar           hacer fallar el siguiente envío
+  /demora 20s       cuánto tarda la IA simulada en terminar (0s = al instante; s, m o h)
+  /colgar           el siguiente envío no termina hasta /liberar (simula una interrupción)
+  /liberar          la IA simulada responde a los envíos colgados (su resultado llega tarde)
   /reiniciar        reiniciar el proceso (época nueva)
   /suspender        suspender el equipo 31 s (época nueva)
   /desconectar      perder la red dos veces (época nueva)
@@ -89,24 +92,33 @@ export async function createSimulator(settings: SimulatorSettings) {
   let session: string = randomUUID();
   let last: Entrada | undefined;
   let paused = false;
-  let failNext = false;
-  let requests = 0;
 
   const note = (text: string) => write(`  · ${text}`);
 
-  const executor: Executor = {
-    async ejecutar(request) {
-      requests += 1;
-      const result = failNext ? 'fallido' : 'hecho';
-      failNext = false;
+  /** La demora de la IA simulada corre con el tiempo simulado, no con el real. */
+  const delays = new ManualDelays(() => deps.clock.now());
+  const describeCall = (call: FakeAiEvent['call']) =>
+    `solicitud ${call.n} (${PROVIDER_NAME}, cuenta «${call.provider.profile}», ` +
+    `intento ${call.attempt}, ${call.contentChars} caracteres)`;
+  const fake = new FakeAiExecutor({
+    wait: delays.wait,
+    observe(event) {
+      if (event.phase === 'inicio') {
+        if (event.delayMs > 0) {
+          note(
+            `ejecutor de prueba: ${describeCall(event.call)} empezó; terminará en ` +
+              `${event.delayMs / 1_000} s simulados`,
+          );
+        }
+        return;
+      }
+      const result = event.result === 'excepcion' ? 'fallido' : event.result;
       note(
-        `ejecutor de prueba: solicitud ${requests} (${PROVIDER_NAME}, cuenta «${request.provider.profile}», ` +
-          `intento ${request.attempt}, ${[...request.content].length} caracteres) → ${result}; ` +
+        `ejecutor de prueba: ${describeCall(event.call)} → ${result}; ` +
           'no se hizo nada fuera del simulador',
       );
-      return result;
     },
-  };
+  });
 
   const catalog: ProviderCatalog = {
     known: () => [...REAL_PROVIDERS, FAKE_PROVIDER],
@@ -161,9 +173,27 @@ export async function createSimulator(settings: SimulatorSettings) {
     settings.calendar.save();
   }
 
+  /**
+   * Los envíos a la IA corren aparte, como en el gateway: el turno no los espera. El simulador solo
+   * espera a que cada uno termine o quede esperando su demora, para que la salida sea estable.
+   */
+  const dispatches = new Set<Promise<void>>();
+  async function idle() {
+    while (dispatches.size > fake.blocked) await new Promise((resolve) => setImmediate(resolve));
+  }
+
   async function dispatch() {
     if (paused) return;
-    await runtime.despachar(executor);
+    delays.fire();
+    const run: Promise<void> = runtime
+      .despachar(fake)
+      .then(
+        () => undefined,
+        () => undefined,
+      )
+      .finally(() => dispatches.delete(run));
+    dispatches.add(run);
+    await idle();
     await runOutbox();
   }
 
@@ -230,7 +260,8 @@ export async function createSimulator(settings: SimulatorSettings) {
         `acción ${i + 1} del calendario: ${action.status}${reason}, intentos ${action.attempts}`,
       );
     });
-    note(`envíos al ejecutor de prueba: ${requests}`);
+    note(`envíos al ejecutor de prueba: ${fake.calls.length}`);
+    if (fake.blocked > 0) note(`ejecuciones en espera de la IA simulada: ${fake.blocked}`);
   }
 
   async function control(name: string, argument: string): Promise<LineResult> {
@@ -297,9 +328,26 @@ export async function createSimulator(settings: SimulatorSettings) {
         await dispatch();
         break;
       case 'fallar':
-        failNext = true;
+        fake.next('fallido');
         note('el siguiente envío fallará');
         break;
+      case 'demora': {
+        const match = /^(\d{1,4})(s|m|h)$/.exec(argument);
+        if (!match) return 'desconocido';
+        fake.setDelay(Number(match[1]) * UNIT_MS[match[2]!]!);
+        note(`la IA simulada tardará ${argument} en terminar cada envío`);
+        break;
+      }
+      case 'colgar':
+        fake.next('colgar');
+        note('el siguiente envío quedará colgado hasta /liberar');
+        break;
+      case 'liberar': {
+        const released = fake.release();
+        note(`la IA simulada respondió a ${released} envío(s) colgado(s)`);
+        await dispatch();
+        break;
+      }
       case 'reiniciar':
         await boot();
         note('proceso reiniciado: empieza una época nueva');

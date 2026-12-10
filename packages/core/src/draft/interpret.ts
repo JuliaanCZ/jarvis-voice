@@ -14,6 +14,7 @@ export type Command =
   | 'retomar'
   | 'cancelar'
   | 'reintentar'
+  | 'estado'
   | 'ayuda'
   | 'respuesta_suelta'
   | 'agregar_entrega'
@@ -53,6 +54,10 @@ const FIXED: ReadonlyArray<[Command, readonly string[]]> = [
   ['retomar', ['continua', 'retoma el borrador']],
   ['cancelar', ['cancela', 'para', 'dejalo pendiente', 'lo dejo pendiente']],
   ['reintentar', ['reintenta']],
+  [
+    'estado',
+    ['como va mi pedido', 'como va el pedido', 'como va mi pedido de ia', 'estado de mi pedido'],
+  ],
   ['ayuda', ['ayuda']],
   // Alexa puede transcribir el artículo «un» o «una» como el dígito 1.
   [
