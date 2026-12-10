@@ -78,3 +78,12 @@ respuestas del modelo, los resúmenes y los tipos de encargo son del PR-7; el ru
     quién, qué clave, qué intento y cuántos caracteres, nunca el texto. En el gateway la demora usa el
     tiempo real (`testing.fakeAi.delaySec`); en el simulador usa el tiempo simulado (`/demora`), de modo
     que los guiones son reproducibles. Con `testing.fakeAi` activo el gateway avisa al arrancar.
+14. **Validez de un pedido sin enviar.** No se añadió lógica nueva al motor de épocas (PR-2): el bloque 4
+    la fija con pruebas sobre un proveedor elegido. Un reinicio, una suspensión de más de 30 s, dos fallos
+    de red en 60 s o 15 min en cola dejan el pedido en `requiere_confirmacion`; al abrir la sesión se
+    anuncia sin leer el texto; «continúa» lee proveedor, perfil y el inicio (600 caracteres como máximo)
+    y pregunta «¿Lo envío?»; solo el «listo, procesa» siguiente lo autoriza, sobre el mismo trabajo y la
+    misma clave. Si el borrador cambia antes, el trabajo viejo se cancela y el nuevo pide su propia
+    autorización. Un envío que pudo haber salido queda `interrumpido`: «listo, procesa» no lo reenvía; hace
+    falta «reintenta» (intento nuevo, clave nueva, mismo perfil) y una confirmación nueva. El resultado del
+    envío anterior, cuando llega, se descarta y se anota.
