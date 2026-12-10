@@ -93,12 +93,13 @@ export async function login(w: World, resolution?: Parameters<typeof googleLogin
  */
 export async function startGateway(
   opened: { store: { close(): Promise<void> } }[],
-  options: { budgetMs?: number } = {},
+  options: { budgetMs?: number; fakeAi?: boolean } = {},
 ) {
   const w = await world();
   await login(w);
   const loaded = loadConfigFile(w.home.file);
   const config = loaded.config!;
+  if (options.fakeAi === false) delete config.testing?.fakeAi;
   const storage = await openStorage(config, w.home.db, w.deps.provider);
   opened.push(storage);
   const binding = await openBinding({

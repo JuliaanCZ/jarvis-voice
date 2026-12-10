@@ -1,0 +1,148 @@
+Simulador de Jarvis: datos ficticios, sin red y sin cuentas.
+IA habilitada: IA simulada, cuenta «demo». Para usarla di «con IA simulada».
+
+# Preparación: la IA simulada tarda 20 s simulados en cada envío. Todos los datos son inventados.
+> /demora 20s
+  · la IA simulada tardará 20s en terminar cada envío
+
+# Nada se elige por su cuenta: aunque haya una sola IA habilitada, Jarvis pregunta
+> /inicio
+Jarvis: Hola. ¿Qué necesitas?
+> organizar una mudanza pequeña
+Jarvis: Anotado. ¿Hay algo más que quieras agregar?
+> es el viernes
+Jarvis: Anotado. ¿Hay algo más que quieras agregar?
+> listo, procesa
+Jarvis: ¿Lo hago con IA simulada? Dime «con IA simulada».
+
+# Una IA que no está habilitada no se sustituye por otra
+> con claude
+Jarvis: Claude no está habilitado. ¿Lo hago con IA simulada o lo dejo pendiente?
+
+# «con» más un nombre en medio del dictado no es una elección
+> la reunión es con Claudia el viernes
+Jarvis: Anotado. ¿Hay algo más que quieras agregar?
+> con ia simulada
+Jarvis: Lo haré con IA simulada, cuenta «demo». ¿Hay algo más que quieras agregar?
+
+# Un pedido en curso: Alexa responde enseguida y el estado se pregunta aparte
+> listo, procesa
+Jarvis: Enviado a IA simulada. Pregúntame «¿cómo va mi pedido?»
+  · efecto: trabajo autorizado (intento 1)
+  · ejecutor de prueba: solicitud 1 (IA simulada, cuenta «demo», intento 1, 80 caracteres) empezó; terminará en 20 s simulados
+> listo, procesa
+Jarvis: Ese pedido ya se envió; está en curso.
+> ¿cómo va mi pedido?
+Jarvis: Tu pedido a IA simulada de las 10:00 está en curso. Pregúntame de nuevo en un momento.
+> /estado
+  · borrador 1: enviado, versión 4, fragmentos vigentes: 3
+  · trabajo 1: ejecutando, intento 1
+  · envíos al ejecutor de prueba: 1
+  · ejecuciones en espera de la IA simulada: 1
+> /avanzar 20s
+  · pasó el tiempo: 20s
+  · ejecutor de prueba: solicitud 1 (IA simulada, cuenta «demo», intento 1, 80 caracteres) → hecho; no se hizo nada fuera del simulador
+> ¿cómo va mi pedido?
+Jarvis: Tu pedido a IA simulada de las 10:00 ya terminó.
+
+# Una desconexión antes de ejecutar: el pedido espera una confirmación nueva
+> comprar cajas medianas
+Jarvis: Anotado. ¿Hay algo más que quieras agregar?
+> con ia simulada
+Jarvis: Lo haré con IA simulada, cuenta «demo». ¿Hay algo más que quieras agregar?
+> /pausar
+  · ejecutor en pausa: los trabajos quedan en cola
+> listo, procesa
+Jarvis: Enviado a IA simulada. Pregúntame «¿cómo va mi pedido?»
+  · efecto: trabajo autorizado (intento 1)
+> /desconectar
+  · red perdida: empieza una época nueva
+> /reanudar
+  · ejecutor reanudado
+> /estado
+  · borrador 1: enviado, versión 4, fragmentos vigentes: 3
+  · borrador 2: enviado, versión 2, fragmentos vigentes: 1
+  · trabajo 1: hecho, intento 1
+  · trabajo 2: requiere_confirmacion (cambio_de_epoca), intento 1
+  · envíos al ejecutor de prueba: 1
+> /inicio
+Jarvis: Hola. Tu pedido a IA simulada de las 10:00 no se envió y necesita que lo confirmes. Di «continúa» para revisarlo.
+> ¿cómo va mi pedido?
+Jarvis: Tu pedido a IA simulada de las 10:00 espera tu confirmación. Di «continúa» para revisarlo.
+> listo, procesa
+Jarvis: Pedido pendiente para IA simulada, cuenta «demo». Empieza así: 1. comprar cajas medianas. ¿Lo envío? Di «listo, procesa».
+> continúa
+Jarvis: Pedido pendiente para IA simulada, cuenta «demo». Empieza así: 1. comprar cajas medianas. ¿Lo envío? Di «listo, procesa».
+> listo, procesa
+Jarvis: Enviado a IA simulada. Pregúntame «¿cómo va mi pedido?»
+  · efecto: trabajo autorizado (intento 1, el mismo trabajo reconfirmado)
+  · ejecutor de prueba: solicitud 2 (IA simulada, cuenta «demo», intento 1, 22 caracteres) empezó; terminará en 20 s simulados
+> /avanzar 20s
+  · pasó el tiempo: 20s
+  · ejecutor de prueba: solicitud 2 (IA simulada, cuenta «demo», intento 1, 22 caracteres) → hecho; no se hizo nada fuera del simulador
+> /estado
+  · borrador 1: enviado, versión 4, fragmentos vigentes: 3
+  · borrador 2: enviado, versión 2, fragmentos vigentes: 1
+  · trabajo 1: hecho, intento 1
+  · trabajo 2: hecho, intento 1
+  · envíos al ejecutor de prueba: 2
+
+# Un envío que pudo haber salido y se interrumpe: «listo, procesa» no lo reenvía
+> /demora 0s
+  · la IA simulada tardará 0s en terminar cada envío
+> anotar la lista de invitados
+Jarvis: Anotado. ¿Hay algo más que quieras agregar?
+> con ia simulada
+Jarvis: Lo haré con IA simulada, cuenta «demo». ¿Hay algo más que quieras agregar?
+> /colgar
+  · el siguiente envío quedará colgado hasta /liberar
+> listo, procesa
+Jarvis: Enviado a IA simulada. Pregúntame «¿cómo va mi pedido?»
+  · efecto: trabajo autorizado (intento 1)
+> /reiniciar
+  · proceso reiniciado: empieza una época nueva
+> /inicio
+Jarvis: Hola. Tu pedido a IA simulada de las 10:01 quedó interrumpido. Para otro intento, di «reintenta».
+> listo, procesa
+Jarvis: El último pedido no se completó. Para otro intento, di «reintenta».
+> reintenta
+Jarvis: Preparé el intento 2 para IA simulada, cuenta «demo»: 1. anotar la lista de invitados. ¿Hay algo más que quieras agregar?
+> listo, procesa
+Jarvis: Enviado a IA simulada. Pregúntame «¿cómo va mi pedido?»
+  · efecto: trabajo autorizado (intento 2)
+  · ejecutor de prueba: solicitud 4 (IA simulada, cuenta «demo», intento 2, 28 caracteres) → hecho; no se hizo nada fuera del simulador
+
+# El resultado del primer envío llega tarde y se descarta
+> /liberar
+  · la IA simulada respondió a 1 envío(s) colgado(s)
+  · ejecutor de prueba: solicitud 3 (IA simulada, cuenta «demo», intento 1, 28 caracteres) → hecho; no se hizo nada fuera del simulador
+  · resultado tardío descartado: el trabajo 3 ya no esperaba esa respuesta
+> ¿cómo va mi pedido?
+Jarvis: Tu pedido a IA simulada de las 10:01 ya terminó.
+> /estado
+  · borrador 1: enviado, versión 4, fragmentos vigentes: 3
+  · borrador 2: enviado, versión 2, fragmentos vigentes: 1
+  · borrador 3: enviado, versión 2, fragmentos vigentes: 1
+  · trabajo 1: hecho, intento 1
+  · trabajo 2: hecho, intento 1
+  · trabajo 3: interrumpido (cambio_de_epoca), intento 1
+  · trabajo 4: hecho, intento 2
+  · envíos al ejecutor de prueba: 4
+
+# Sin ninguna IA habilitada no se envía nada
+> /proveedor ninguno
+  · ninguna IA habilitada en el escenario
+> preparar el presupuesto
+Jarvis: Anotado. ¿Hay algo más que quieras agregar?
+> listo, procesa
+Jarvis: Ninguna IA está habilitada. No envié nada; tu borrador queda guardado.
+> /estado
+  · borrador 1: enviado, versión 4, fragmentos vigentes: 3
+  · borrador 2: enviado, versión 2, fragmentos vigentes: 1
+  · borrador 3: enviado, versión 2, fragmentos vigentes: 1
+  · borrador 4: abierto, versión 1, fragmentos vigentes: 1
+  · trabajo 1: hecho, intento 1
+  · trabajo 2: hecho, intento 1
+  · trabajo 3: interrumpido (cambio_de_epoca), intento 1
+  · trabajo 4: hecho, intento 2
+  · envíos al ejecutor de prueba: 4

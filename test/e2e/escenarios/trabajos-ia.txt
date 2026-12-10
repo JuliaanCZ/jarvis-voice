@@ -1,0 +1,59 @@
+# Preparación: la IA simulada tarda 20 s simulados en cada envío. Todos los datos son inventados.
+/demora 20s
+
+# Nada se elige por su cuenta: aunque haya una sola IA habilitada, Jarvis pregunta
+/inicio
+organizar una mudanza pequeña
+es el viernes
+listo, procesa
+# Una IA que no está habilitada no se sustituye por otra
+con claude
+# «con» más un nombre en medio del dictado no es una elección
+la reunión es con Claudia el viernes
+con ia simulada
+
+# Un pedido en curso: Alexa responde enseguida y el estado se pregunta aparte
+listo, procesa
+listo, procesa
+¿cómo va mi pedido?
+/estado
+/avanzar 20s
+¿cómo va mi pedido?
+
+# Una desconexión antes de ejecutar: el pedido espera una confirmación nueva
+comprar cajas medianas
+con ia simulada
+/pausar
+listo, procesa
+/desconectar
+/reanudar
+/estado
+/inicio
+¿cómo va mi pedido?
+listo, procesa
+continúa
+listo, procesa
+/avanzar 20s
+/estado
+
+# Un envío que pudo haber salido y se interrumpe: «listo, procesa» no lo reenvía
+/demora 0s
+anotar la lista de invitados
+con ia simulada
+/colgar
+listo, procesa
+/reiniciar
+/inicio
+listo, procesa
+reintenta
+listo, procesa
+# El resultado del primer envío llega tarde y se descarta
+/liberar
+¿cómo va mi pedido?
+/estado
+
+# Sin ninguna IA habilitada no se envía nada
+/proveedor ninguno
+preparar el presupuesto
+listo, procesa
+/estado

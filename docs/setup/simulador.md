@@ -1,8 +1,9 @@
 # Simulador del diálogo
 
 `jarvis simulate` prueba el diálogo de Jarvis escribiendo en la terminal. Todo es ficticio: no usa red,
-cuentas, Alexa ni IA. Un **ejecutor de prueba** recibe los trabajos autorizados y solo registra que
-llegaron, y un **calendario simulado** recibe los eventos que apruebes guardar.
+cuentas, Alexa ni IA real. Una **IA simulada** recibe los trabajos autorizados, tarda lo que le digas y
+solo registra que llegaron (nunca el texto), y un **calendario simulado** recibe los eventos que apruebes
+guardar.
 
 ## Probarlo
 
@@ -11,13 +12,18 @@ pnpm install                        # la primera vez; ver desarrollo.md si no ti
 pnpm jarvis simulate
 ```
 
-Escribe como si hablaras. Con el proveedor ficticio ya elegido, esta conversación crea un trabajo:
+Escribe como si hablaras. La IA no se elige sola, aunque haya una única habilitada: hay que decir con
+cuál. Esta conversación crea un trabajo:
 
 ```
 > organizar una mudanza pequeña
 Jarvis: Anotado. ¿Hay algo más que quieras agregar?
 > listo, procesa
-Jarvis: Recibido; el envío a IA llegará en una versión posterior.
+Jarvis: ¿Lo hago con IA simulada? Dime «con IA simulada».
+> con IA simulada
+Jarvis: Lo haré con IA simulada, cuenta «demo». ¿Hay algo más que quieras agregar?
+> listo, procesa
+Jarvis: Enviado a IA simulada. Pregúntame «¿cómo va mi pedido?»
 ```
 
 `/ayuda` lista los controles y `/salir` termina. Usa `/salir` en lugar de Ctrl+C: con `pnpm` en Windows,
@@ -25,17 +31,23 @@ Ctrl+C puede preguntar «¿Desea terminar el trabajo por lotes?».
 
 ## Qué decir
 
-| Frase                                           | Efecto                                                                   |
-| ----------------------------------------------- | ------------------------------------------------------------------------ |
-| cualquier texto                                 | Se guarda como un fragmento y Jarvis pregunta «¿hay algo más?»           |
-| `borra lo último`                               | Marca el último fragmento como borrado                                   |
-| `corrige lo último`                             | El texto siguiente lo reemplaza                                          |
-| `¿qué entendiste?`                              | Lee los fragmentos vigentes, hasta 600 caracteres                        |
-| `continúa`                                      | Retoma el borrador, o lee un pedido sin enviar y pregunta «¿lo envío?»   |
-| `cancela`                                       | Cierra la escucha y conserva el borrador                                 |
-| `descarta el borrador` y luego `sí, descártalo` | Descarta; sin la segunda frase no pasa nada                              |
-| `listo, procesa`                                | Crea el trabajo, solo si «¿hay algo más?» sigue vigente para esa versión |
-| `reintenta` y luego `listo, procesa`            | Prepara y envía otro intento de un pedido que no se completó             |
+| Frase                                           | Efecto                                                                                                                               |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| cualquier texto                                 | Se guarda como un fragmento y Jarvis pregunta «¿hay algo más?»                                                                       |
+| `borra lo último`                               | Marca el último fragmento como borrado                                                                                               |
+| `corrige lo último`                             | El texto siguiente lo reemplaza                                                                                                      |
+| `¿qué entendiste?`                              | Lee los fragmentos vigentes, hasta 600 caracteres                                                                                    |
+| `continúa`                                      | Retoma el borrador, o lee un pedido sin enviar y pregunta «¿lo envío?»                                                               |
+| `cancela`                                       | Cierra la escucha y conserva el borrador                                                                                             |
+| `descarta el borrador` y luego `sí, descártalo` | Descarta; sin la segunda frase no pasa nada                                                                                          |
+| `con IA simulada`                               | Elige la IA del borrador (también `usa …`, `con …` al empezar o terminar un dictado) y vuelve a preguntar «¿hay algo más?»; no envía |
+| `listo, procesa`                                | Crea el trabajo, solo si «¿hay algo más?» sigue vigente para esa versión y ya hay una IA elegida                                     |
+| `¿cómo va mi pedido?`                           | Dice el estado de tu último pedido (en cola, en curso, terminado, fallido, interrumpido…); no cambia nada                            |
+| `reintenta` y luego `listo, procesa`            | Prepara y envía otro intento de un pedido que no se completó                                                                         |
+
+Una mención no es una elección: «la reunión es con Claudia» o «compara claude y gemini» son texto. Si
+nombras una IA que no está habilitada, Jarvis lo dice, no la sustituye y conserva el borrador. Sin ninguna
+IA habilitada dice «Ninguna IA está habilitada». La regla completa está en el ADR-0009.
 
 ### Eventos del calendario
 
@@ -88,9 +100,12 @@ texto.
 | `/calendario-falla <tipo>`     | El siguiente guardado falla: `after_insert` (se crea y la respuesta se pierde), `timeout` o `red` (sin conexión hasta `/calendario-sano`) |
 | `/calendario-sano`             | Quitar los fallos del calendario simulado                                                                                                 |
 | `/calendario-borra <n>`        | La persona borra el evento `n` desde su calendario                                                                                        |
-| `/proveedor ficticio\|ninguno` | Elegir el proveedor del escenario                                                                                                         |
+| `/proveedor simulada\|ninguno` | Habilitar la IA simulada o dejar al escenario sin ninguna IA                                                                              |
 | `/pausar` y `/reanudar`        | Dejar en cola los trabajos y los guardados del calendario, y volver a ejecutarlos                                                         |
 | `/fallar`                      | Hacer fallar el siguiente envío, para probar `reintenta`                                                                                  |
+| `/demora 20s`                  | Cuánto tarda la IA simulada en terminar cada envío (`s`, `m` o `h`; `0s` al instante, que es lo que usan los otros guiones)               |
+| `/colgar`                      | El siguiente envío no termina: simula una desconexión a mitad de un envío                                                                 |
+| `/liberar`                     | La IA simulada responde a los envíos colgados; si el trabajo ya no los esperaba, el resultado se descarta y se anota                      |
 | `/reiniciar`                   | Reiniciar el proceso: época nueva                                                                                                         |
 | `/suspender`                   | Suspender el equipo 31 s: época nueva                                                                                                     |
 | `/desconectar`                 | Perder la red dos veces: época nueva                                                                                                      |
@@ -101,11 +116,12 @@ texto.
 Para ver las épocas, escribe en este orden (pausar primero: si no, el trabajo se ejecuta al instante):
 
 1. `/pausar`
-2. `organizar algo`
-3. `listo, procesa` (el trabajo queda en cola; `/estado` lo muestra como `en_cola`)
-4. `/reiniciar` y `/inicio` (Jarvis avisa de que el pedido no se envió)
-5. `continúa`, que lee el pedido y pregunta «¿lo envío?»
-6. `listo, procesa` y `/reanudar`: se envía el mismo trabajo, una sola vez
+2. `organizar algo`, `con IA simulada` y `listo, procesa` (el trabajo queda en cola; `/estado` lo muestra
+   como `en_cola`)
+3. `/reiniciar` y `/inicio` (Jarvis avisa de que el pedido no se envió)
+4. `continúa`, que lee el pedido y pregunta «¿lo envío?»
+5. `listo, procesa` y `/reanudar`: se envía el mismo trabajo, una sola vez (`/estado` cuenta los
+   «envíos al ejecutor de prueba»)
 
 Si en el paso 5 dices `listo, procesa` sin `continúa`, Jarvis solo lee el pedido: la pregunta vigente
 tiene que existir para esta época.
@@ -117,14 +133,32 @@ pnpm exec vitest run apps/cli/test/simulate.test.ts
 ```
 
 Ejecuta los guiones de `test/e2e/escenarios/` y exige que la salida sea idéntica a su archivo
-`.esperado.txt`: `borrador-basico` (el borrador por partes) y `entrega-ambigua` (la entrega del martes 15 o 22,
+`.esperado.txt`: `borrador-basico` (el borrador por partes), `entrega-ambigua` (la entrega del martes 15 o 22,
 «sí, guárdalo» repetido, un guardado que se pierde tras crearse, un reinicio antes de guardar y un evento
-borrado). Para ver esa salida:
+borrado) y `trabajos-ia` (los pedidos de IA, ver abajo). Para ver esa salida:
 
 ```powershell
 pnpm --silent jarvis simulate --script test/e2e/escenarios/borrador-basico.txt
 pnpm --silent jarvis simulate --script test/e2e/escenarios/entrega-ambigua.txt
+pnpm --silent jarvis simulate --script test/e2e/escenarios/trabajos-ia.txt
 ```
+
+### Los pedidos de IA: `trabajos-ia`
+
+Es la demostración del PR-6. Con la IA simulada tardando 20 s simulados, muestra en este orden: la
+**elección explícita** (con una sola IA habilitada igual se pregunta; «con Claude» no se sustituye;
+«con Claudia» es texto); un **pedido en curso** (la respuesta sale enseguida y «¿cómo va mi pedido?» dice
+«en curso», luego «ya terminó»); una **desconexión antes de ejecutar** (`/pausar`, `/desconectar`: el
+trabajo queda `requiere_confirmacion`, al abrir Jarvis avisa, «continúa» lo lee con IA, cuenta y el inicio
+del texto, y solo el «listo, procesa» siguiente lo envía, **el mismo trabajo, una vez**); un **envío que pudo
+haber salido** (`/colgar`, `/reiniciar`: queda interrumpido, «listo, procesa» no lo reenvía, «reintenta» y
+una confirmación nueva crean el intento 2, y el resultado del primero, al llegar con `/liberar`, se
+descarta); y **sin ninguna IA** («Ninguna IA está habilitada»). El contador final, «envíos al ejecutor de
+prueba: 4», son exactamente los cuatro envíos autorizados.
+
+Para recorrerlo a mano en la terminal, escribe las mismas líneas que el guion tras `pnpm jarvis simulate`
+(`/demora 20s` primero; `/avanzar 20s` hace pasar la demora). Desde el Echo se recorre el mismo diálogo con
+una instalación de prueba (paso 8 de `echo-real.md`).
 
 Sin `--silent`, `pnpm` añade líneas de encabezado. No redirijas la salida con `>` en Windows
 PowerShell 5.1: la guarda en UTF-16 y compararla con el archivo esperado fallaría aunque el contenido

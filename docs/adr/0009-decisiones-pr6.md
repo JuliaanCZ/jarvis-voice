@@ -87,3 +87,18 @@ respuestas del modelo, los resúmenes y los tipos de encargo son del PR-7; el ru
     autorización. Un envío que pudo haber salido queda `interrumpido`: «listo, procesa» no lo reenvía; hace
     falta «reintenta» (intento nuevo, clave nueva, mismo perfil) y una confirmación nueva. El resultado del
     envío anterior, cuando llega, se descarta y se anota.
+15. **Simulador y guía.** El simulador usa el mismo ejecutor y el mismo despacho sin esperar que el
+    gateway (`/demora`, `/colgar`, `/liberar`); la demora corre con el tiempo simulado, así que el guion
+    `trabajos-ia` es reproducible bit a bit y los dos guiones anteriores no cambian de salida con la demora 0. Cada ejecución es una línea «ejecutor de prueba: solicitud N …» y `/estado` cuenta los envíos.
+    Desde el Echo se recorre el mismo diálogo en una instalación de prueba con
+    `testing.fakeAi: { enabled: true, delaySec: 20 }` (`docs/setup/echo-real.md`, paso 8); sin esa clave
+    el gateway no ofrece ninguna IA y lo dice.
+
+## Consecuencias
+
+- Los guiones anteriores incorporan un paso explícito de elección; a cambio, ningún trabajo puede existir
+  sin una elección que la persona oyó en voz alta.
+- Una vía real se añadirá en el PR-8 solo con su puerta de verificación; el catálogo y la selección ya no
+  cambian.
+- El ejecutor real del PR-7 y el runner del PR-8 reutilizan el puerto `Executor`, la toma atómica y las
+  reglas de épocas tal como están.

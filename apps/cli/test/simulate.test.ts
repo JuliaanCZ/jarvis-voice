@@ -69,6 +69,36 @@ describe('jarvis simulate', () => {
     expect(text).toContain('envíos al ejecutor de prueba: 0');
   });
 
+  it('los trabajos de IA reproducen la salida esperada y cuentan cada ejecución', () => {
+    const scenario = 'test/e2e/escenarios/trabajos-ia';
+    const result = jarvis(['simulate', '--script', `${scenario}.txt`]);
+    expect(result.stderr).toBe('');
+    expect(result.code).toBe(0);
+    const expected = readFileSync(join(ROOT, `${scenario}.esperado.txt`), 'utf8');
+    const text = result.stdout.replaceAll('\r\n', '\n');
+    expect(text).toBe(expected.replaceAll('\r\n', '\n'));
+    // La elección es explícita aunque haya una sola IA, y una no habilitada no se sustituye.
+    expect(text).toContain('Jarvis: ¿Lo hago con IA simulada? Dime «con IA simulada».');
+    expect(text).toContain('Claude no está habilitado');
+    // Un pedido en curso, la desconexión antes de ejecutar y la confirmación nueva.
+    expect(text).toContain('está en curso');
+    expect(text).toContain('requiere_confirmacion (cambio_de_epoca)');
+    expect(text).toContain('el mismo trabajo reconfirmado');
+    // Los cuatro envíos que llegaron al ejecutor son los cuatro autorizados: ninguno se duplicó.
+    expect(text.match(/→ hecho; no se hizo nada fuera del simulador/g)).toHaveLength(4);
+    expect(text).toContain('resultado tardío descartado: el trabajo 3');
+    expect(text).toContain('envíos al ejecutor de prueba: 4');
+    expect(text).toContain('Ninguna IA está habilitada');
+  });
+
+  it('los controles de la IA simulada rechazan lo que no entienden', () => {
+    const result = jarvis(['simulate'], '/demora\n/demora mucho\n/demora 5s\n/liberar\n/salir\n');
+    expect(result.code).toBe(0);
+    expect(result.stdout.match(/control desconocido/g)).toHaveLength(2);
+    expect(result.stdout).toContain('la IA simulada tardará 5s en terminar cada envío');
+    expect(result.stdout).toContain('respondió a 0 envío(s) colgado(s)');
+  });
+
   it('en modo interactivo lee frases hasta «/salir»', () => {
     const result = jarvis(
       ['simulate'],

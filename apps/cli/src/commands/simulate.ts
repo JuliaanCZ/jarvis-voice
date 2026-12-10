@@ -237,6 +237,12 @@ export async function createSimulator(settings: SimulatorSettings) {
     await deliver(last);
   }
 
+  /** Los trabajos cuyo resultado llegó tarde y se descartó, en orden. */
+  const lateResults = async () =>
+    (await store.transaction((tx) => tx.listAudit()))
+      .filter((event) => event.event === 'resultado_tardio')
+      .map((event) => event.jobId ?? '');
+
   async function showState() {
     const { drafts, jobs } = await store.transaction((tx) => ({
       drafts: tx.listDrafts().reverse(),
@@ -343,9 +349,16 @@ export async function createSimulator(settings: SimulatorSettings) {
         note('el siguiente envío quedará colgado hasta /liberar');
         break;
       case 'liberar': {
+        const lateBefore = await lateResults();
         const released = fake.release();
         note(`la IA simulada respondió a ${released} envío(s) colgado(s)`);
         await dispatch();
+        // Si el trabajo ya no esperaba esa respuesta, el motor la descartó: se dice cuál.
+        const jobs = await store.transaction((tx) => tx.listJobs());
+        for (const jobId of (await lateResults()).slice(lateBefore.length)) {
+          const index = jobs.findIndex((job) => job.id === jobId) + 1;
+          note(`resultado tardío descartado: el trabajo ${index} ya no esperaba esa respuesta`);
+        }
         break;
       }
       case 'reiniciar':
