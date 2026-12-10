@@ -2,7 +2,14 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
+import { loadConfigFile } from '@jarvis/config';
+import type { Entrada } from '@jarvis/core';
+import { vi } from 'vitest';
+
 import { FakeGoogle } from '../../../packages/calendar-google/test/fake-google.js';
+import { openBinding } from '../src/commands/calendar-binding.js';
+import { createGatewayCore } from '../src/commands/gateway-core.js';
+import { openStorage } from '../src/commands/gateway.js';
 import { googleLogin } from '../src/commands/google.js';
 import type { GoogleCliDeps } from '../src/commands/google.js';
 import { installation, testDeps } from './gateway-helpers.js';
@@ -78,4 +85,63 @@ export async function login(w: World, resolution?: Parameters<typeof googleLogin
   const out = sink();
   const code = await googleLogin(w.target, resolution, out.output, w.cli);
   return { code, text: out.text() };
+}
+
+/**
+ * Un gateway ya vinculado a Google con el reloj de la prueba (`vi.useFakeTimers` con `Date`):
+ * cada frase avanza un segundo. Quien lo pide cierra los almacenes de `opened` al terminar.
+ */
+export async function startGateway(
+  opened: { store: { close(): Promise<void> } }[],
+  options: { budgetMs?: number } = {},
+) {
+  const w = await world();
+  await login(w);
+  const loaded = loadConfigFile(w.home.file);
+  const config = loaded.config!;
+  const storage = await openStorage(config, w.home.db, w.deps.provider);
+  opened.push(storage);
+  const binding = await openBinding({
+    config,
+    baseDir: loaded.baseDir,
+    db: w.home.db,
+    cipher: storage.cipher,
+    fake: storage.calendar.fake,
+    saveFake: storage.calendar.save,
+    google: w.cli.google,
+  });
+  const gateway = await createGatewayCore({
+    store: storage.store,
+    fingerprint: storage.fingerprint,
+    config,
+    binding,
+    now: Date.now,
+    ...(options.budgetMs !== undefined ? { budgetMs: options.budgetMs } : {}),
+  });
+  let counter = 0;
+  const entry = (extra: Partial<Entrada>): Entrada => ({
+    tipo: 'texto',
+    usuario: 'persona-demo',
+    sesion: 's-1',
+    solicitud: `solicitud-${(counter += 1)}`,
+    hora: Date.now(),
+    ...extra,
+  });
+  const say = async (texto: string, sesion = 's-1') => {
+    vi.setSystemTime(Date.now() + 1_000);
+    return (await gateway.turno(entry({ texto, sesion }))).respuesta;
+  };
+  /** Todo hasta la lectura: solo falta «sí, guárdalo». */
+  const dictate = async (title: string, date: string, sesion = 's-1') => {
+    await say('agrega 1 entrega', sesion);
+    await say(title, sesion);
+    return say(date, sesion);
+  };
+  const readyToSave = (sesion = 's-1') =>
+    dictate('informe de laboratorio', 'el 22 de diciembre a las 8 de la noche', sesion);
+  const actions = () => storage.store.transaction((tx) => tx.listActions());
+  const proposals = () => storage.store.transaction((tx) => tx.listProposals());
+  const events = () =>
+    w.google.allEvents(w.google.calendarIds()[0]!).filter((e) => e.status !== 'cancelled');
+  return { w, gateway, binding, entry, say, dictate, readyToSave, actions, proposals, events };
 }

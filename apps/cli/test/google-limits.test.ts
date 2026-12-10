@@ -5,17 +5,13 @@
  */
 import { rmSync } from 'node:fs';
 
-import { loadConfigFile } from '@jarvis/config';
-import type { Entrada } from '@jarvis/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { openBinding } from '../src/commands/calendar-binding.js';
-import { createGatewayCore, TURN_BUDGET_MS } from '../src/commands/gateway-core.js';
-import { openStorage } from '../src/commands/gateway.js';
-import { directories, login, world, type World } from './google-helpers.js';
+import { TURN_BUDGET_MS } from '../src/commands/gateway-core.js';
+import { directories, startGateway } from './google-helpers.js';
 
 const NOW = Date.parse('2026-12-14T15:00:00.000Z');
-const opened: { store: { close(): Promise<void> } }[] = [];
+const opened: Parameters<typeof startGateway>[0] = [];
 
 beforeEach(() => vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], now: NOW }));
 afterEach(async () => {
@@ -25,55 +21,7 @@ afterEach(async () => {
     rmSync(directory, { recursive: true, force: true });
 });
 
-async function core(options: { budgetMs?: number } = {}) {
-  const w = await world();
-  await login(w);
-  const loaded = loadConfigFile(w.home.file);
-  const config = loaded.config!;
-  const storage = await openStorage(config, w.home.db, w.deps.provider);
-  opened.push(storage);
-  const binding = await openBinding({
-    config,
-    baseDir: loaded.baseDir,
-    db: w.home.db,
-    cipher: storage.cipher,
-    fake: storage.calendar.fake,
-    saveFake: storage.calendar.save,
-    google: w.cli.google,
-  });
-  const gateway = await createGatewayCore({
-    store: storage.store,
-    fingerprint: storage.fingerprint,
-    config,
-    binding,
-    now: Date.now,
-    ...(options.budgetMs !== undefined ? { budgetMs: options.budgetMs } : {}),
-  });
-  let counter = 0;
-  const entry = (extra: Partial<Entrada>): Entrada => ({
-    tipo: 'texto',
-    usuario: 'persona-demo',
-    sesion: 's-1',
-    solicitud: `solicitud-${(counter += 1)}`,
-    hora: Date.now(),
-    ...extra,
-  });
-  const say = async (texto: string, sesion = 's-1') => {
-    vi.setSystemTime(Date.now() + 1_000);
-    return (await gateway.turno(entry({ texto, sesion }))).respuesta;
-  };
-  /** Todo hasta la lectura: solo falta «sí, guárdalo». */
-  const readyToSave = async (sesion = 's-1') => {
-    await say('agrega 1 entrega', sesion);
-    await say('informe de laboratorio', sesion);
-    return say('el 22 de diciembre a las 8 de la noche', sesion);
-  };
-  const actions = () => storage.store.transaction((tx) => tx.listActions());
-  const proposals = () => storage.store.transaction((tx) => tx.listProposals());
-  const events = (w2: World) =>
-    w2.google.allEvents(w2.google.calendarIds()[0]!).filter((e) => e.status !== 'cancelled');
-  return { w, gateway, entry, say, readyToSave, actions, proposals, events: () => events(w) };
-}
+const core = (options: { budgetMs?: number } = {}) => startGateway(opened, options);
 
 describe('el plazo de 2,5 s por turno', () => {
   it('el límite es de 2,5 s', () => {

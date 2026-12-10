@@ -52,7 +52,10 @@ contra Google real**: todo lo de Google es «documentado», no «observado».
    anotado; no se reintenta a ciegas. `doctor` y `status` lo muestran sin red.
 10. **Revocación en dos tiempos.** `revoke` deshabilita el acceso en local antes de hablar con Google; si
     no hay red, el token queda como `pendingRevocation` y repetir el comando lo reintenta. Calendario y
-    eventos se conservan.
+    eventos se conservan. `revoke` corre en otro proceso, así que un gateway ya iniciado no puede fiarse
+    de lo que cargó al arrancar: el archivo de estado manda y se relee en cada comprobación de
+    disponibilidad, antes y después de conseguir un token y en el último instante de una escritura. Un
+    estado que no se puede leer cuenta como detenido (ante la duda, no se escribe).
 11. **Archivo de cliente fuera de Git** (`data/google-client.json` por omisión). Solo tipo `installed`;
     `token_uri` debe ser el de Google. Reglas de gitleaks para `GOCSPX-…`, el ID de cliente y los tokens
     `1//0…`.

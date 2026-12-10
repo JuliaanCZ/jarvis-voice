@@ -175,6 +175,12 @@ local ya quedó deshabilitado y el comando lo dice: repítelo con conexión o qu
 <https://myaccount.google.com/permissions>. **El calendario «Jarvis Pruebas» y sus eventos no se
 borran.** Para volver a vincular: `jarvis google login`.
 
+**Con el gateway en marcha** no hace falta reiniciarlo: antes de cada solicitud lee el estado cifrado, y
+en cuanto `revoke` lo deshabilita deja de usar el token (también el de acceso que tuviera en memoria) y
+no envía nada a Google, ni escrituras ni lecturas, aunque Google no haya confirmado la revocación. Lo
+dictado después responde que no puede guardar en tu calendario. Si vuelves a autorizar con
+`jarvis google login`, el mismo gateway reanuda el servicio; si arrancó ya detenido, hay que reiniciarlo.
+
 ## Problemas frecuentes
 
 | Mensaje                                                    | Qué hacer                                                                          |

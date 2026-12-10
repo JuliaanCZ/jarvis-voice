@@ -169,7 +169,7 @@ El código se probó **solo contra un Google simulado**; nada se observó contra
 | Autorización al enviar  | `beforeSend` tras renovar el token: un cambio de época o una aprobación vencida durante una renovación lenta no escriben; misma propuesta y mismo ID    | `google-limits.test.ts`, `outbox.test.ts` |
 | Plazo de 2,5 s          | La escritura que no responde queda `incierta`, se reconcilia con el mismo ID y la voz nunca dice «Guardada» sin confirmación                            | `google-limits.test.ts`                   |
 | Integración detenida    | `invalid_grant`, dos 401 o un calendario perdido la paran; no se abre ni se guarda captura; lo aprobado para otro destino no se mueve                   | `setup.test.ts`, `google.test.ts`         |
-| Revocación              | Local primero, luego Google; sin red queda pendiente; conserva calendario y eventos                                                                     | `setup.test.ts`, `google.test.ts`         |
+| Revocación              | Local primero, luego Google; sin red queda pendiente; un gateway en marcha deja de enviar nada en cuanto se deshabilita; conserva calendario y eventos  | `google-revoke.test.ts`, `google.test.ts` |
 | Secretos fuera de Git   | `.gitignore` para el archivo de cliente y reglas de gitleaks para `GOCSPX-`, ID de cliente y `1//0…`                                                    | `gitleaks-rules.test.ts`                  |
 
 ### Límites de confianza nuevos
