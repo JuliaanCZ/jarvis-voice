@@ -5,9 +5,11 @@
 ## Contexto
 
 El [encargo de PR-5](../encargos/PR-5.md) conecta el calendario real. Las pruebas automáticas usan un
-Google **simulado** (`packages/calendar-google/test/fake-google.ts`): este ADR distingue lo que viene
-de la documentación oficial de lo que se **observó**. En el momento de escribirlo **no se observó nada
-contra Google real**: todo lo de Google es «documentado», no «observado».
+Google **simulado** (`packages/calendar-google/test/fake-google.ts`). La prueba física posterior
+confirmó el modo Personal, el guardado de los tres tipos de evento desde el Echo, la disponibilidad y
+los recordatorios de la entrega, y la revocación y reautorización del calendario vinculado. El
+[resultado de la prueba real](../setup/google-calendar.md#resultado-de-la-prueba-real-del-pr-5) distingue
+lo observado de lo que se comprobó en la suite simulada.
 
 ## Decisiones
 
@@ -60,7 +62,7 @@ contra Google real**: todo lo de Google es «documentado», no «observado».
     `token_uri` debe ser el de Google. Reglas de gitleaks para `GOCSPX-…`, el ID de cliente y los tokens
     `1//0…`.
 
-## Comportamiento documentado de Google en que se apoya (no observado)
+## Comportamiento documentado de Google en que se apoya
 
 | Punto                                                                               | Fuente                                      | Cómo lo trata el código                              |
 | ----------------------------------------------------------------------------------- | ------------------------------------------- | ---------------------------------------------------- |
@@ -76,11 +78,12 @@ contra Google real**: todo lo de Google es «documentado», no «observado».
 
 Se confirma en la prueba manual (ver la [guía](../setup/google-calendar.md#7-qué-anotar-de-la-prueba)):
 
-- Que «Personal» esté disponible y que no caduque (o, en Testing, a los 7 días).
+- La vigencia de la autorización a lo largo del tiempo. El modo Personal sí estuvo disponible.
 - Que `events.get` de un evento borrado devuelva `cancelled` con este ámbito, y no 404 ni 410.
 - Que un 403 `insufficientPermissions` aparezca al intentar `calendarList.list` (no se hace en el
   código; solo se documenta el límite).
 - El tiempo real de `events.insert` y de la renovación del token frente al plazo de 2,5 s.
-- Que el calendario creado herede la zona y que el aviso de recordatorios se vea como en el simulado.
+- La reconciliación de una escritura interrumpida en pleno envío a Google. Ese caso se prueba con
+  transporte simulado.
 
 Hasta entonces, cualquier diferencia observada se anota aquí y se corrige con una prueba nueva.

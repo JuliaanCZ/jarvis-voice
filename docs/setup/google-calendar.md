@@ -5,11 +5,9 @@ secundario **«Jarvis Pruebas»** de tu cuenta de Google, dictándolos al Echo. 
 [Echo real](echo-real.md): el gateway, el emparejamiento y la calibración ya deben funcionar con el
 calendario simulado.
 
-> **Qué está probado y qué no.** La suite automática usa un Google **simulado**: cubre el
-> protocolo, los errores y la seguridad, pero **no** se ha ejecutado contra Google real. Lo que
-> aquí se describe de la consola de Google sale de su documentación (enlaces al final); la
-> consola cambia de nombres y de orden. La sección [Qué anotar](#7-qué-anotar-de-la-prueba) lista lo
-> que debes confirmar tú.
+La suite automática usa un Google **simulado**. La prueba con el Echo y una cuenta real se resume
+en [Qué anotar de la prueba](#7-qué-anotar-de-la-prueba). Los nombres y el orden de los menús pueden
+variar en la consola de Google.
 
 Qué hace Jarvis y qué haces tú:
 
@@ -122,10 +120,11 @@ Al arrancar, el gateway comprueba el calendario (5 s como máximo) y, si Google 
 **lo dice** y no guarda nada. Con tu Echo (la skill de la guía del Echo real):
 
 1. «Alexa, abre asistente jarvis» → «agrega 1 entrega» → título → fecha y hora (Jarvis lo lee de vuelta)
-   → **«sí, guárdalo»** → «Guardada.». Haz lo mismo con «agrega 1 prueba» y «agrega 1 estudio».
+   → **«sí, guárdalo»** → «Guardada.». Haz lo mismo con «agrega una prueba» y «agrega un bloque de estudio».
 2. En Google Calendar, solo en **«Jarvis Pruebas»**: título con prefijo (`[Entrega]…`), fecha, zona
-   (`America/Guayaquil` u otra de tu configuración), duración (las entregas no tienen) y recordatorios
-   de 1 día y 2 horas antes en las entregas.
+   (`America/Guayaquil` u otra de tu configuración), duración y recordatorios de 1 día y 2 horas antes
+   en las entregas. Una entrega ocupa un evento de 30 minutos que termina en el vencimiento y figura
+   como disponible. Las pruebas y los bloques de estudio figuran como ocupados.
 3. **Repite «sí, guárdalo»**: responde «Eso ya quedó guardado» y no hay un segundo evento. Dictar de
    nuevo lo mismo en otra sesión: «Ya tienes esa entrega guardada» (o esa prueba, o ese bloque de estudio).
 4. `pnpm jarvis calendar list --db data/jarvis.db --file jarvis.config.yaml` lista lo mismo desde
@@ -136,13 +135,14 @@ confirmado… no lo repitas». Nunca dice «Guardada» sin confirmación.
 
 ## 6. Pérdida de conexión durante un guardado
 
-1. Dicta una entrega y, antes de «sí, guárdalo», **corta la red del equipo** (modo avión o desconecta
-   el cable). Di «sí, guárdalo»: debe responder que no está confirmado.
-2. Restablece la red y abre otra sesión del Echo (o espera): Jarvis consulta Google **con el mismo ID**.
-   - Si el evento llegó a crearse: queda guardado, **sin duplicar**.
-   - Si no, reintenta solo mientras la aprobación siga vigente (5 min) y en la misma época. Pasado eso,
-     al abrir la sesión te lee de nuevo lo pendiente y basta **«sí, guárdalo»** (misma propuesta, mismo ID).
-3. Un evento que **borres tú** en Google nunca se recrea.
+Apagar la conexión de la laptop antes de confirmar también interrumpe Funnel, así que Alexa no puede
+entregar el «sí, guárdalo» al gateway. Para verificar una escritura incierta, usa las pruebas de
+`apps/cli/test/google-limits.test.ts` con el transporte simulado. El resultado esperado es el siguiente:
+
+- Si Google recibió la escritura, Jarvis encuentra el evento con el mismo ID y registra el guardado.
+- Si la escritura no ocurrió, solo reintenta con la aprobación vigente y en la misma época. Si necesita
+  otra confirmación, vuelve a leer la misma propuesta y conserva el ID.
+- Si Google devuelve el evento como cancelado, Jarvis conserva ese estado y no lo recrea.
 
 ## 7. Qué anotar de la prueba
 
@@ -156,6 +156,18 @@ Anota en el PR qué probaste de verdad y qué no. Para este PR, lo que solo pued
 - [ ] Corte de red: resultado «guardado» o nueva confirmación con el mismo ID.
 - [ ] `revoke` (paso 9) y los eventos siguen visibles.
 - [ ] Si usaste Testing: el acceso caduca a los 7 días y `doctor` lo avisó.
+
+### Resultado de la prueba real del PR-5
+
+- Se configuró un proyecto en modo Personal y Jarvis creó el calendario secundario.
+- Desde el Echo se guardaron una entrega, una prueba y un bloque de estudio. Google mostró los
+  recordatorios de la entrega. Su API confirmó la entrega como disponible y devolvió la disponibilidad
+  predeterminada (ocupado) para la prueba y el estudio.
+- Repetir la confirmación de la entrega produjo el aviso de que ya estaba guardada.
+- Se revocó el acceso con el gateway abierto. El siguiente guardado se rechazó y los eventos se
+  conservaron. Se volvió a autorizar y Google confirmó el acceso al calendario vinculado.
+- Quedan sin observar contra Google real el corte durante una escritura y la respuesta al consultar
+  un evento borrado. La suite simulada cubre la reconciliación y la decisión ante una cancelación.
 
 ## 8. Cambiar de calendario o de acceso con acciones abiertas
 
