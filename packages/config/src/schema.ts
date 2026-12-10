@@ -117,7 +117,22 @@ export const configSchema = z.strictObject({
     gatewayPort: z.number().int(),
     funnelPort: z.number().int(),
   }),
-  testing: z.strictObject({ faultInjection: z.array(z.string()) }).optional(),
+  testing: z
+    .strictObject({
+      faultInjection: z.array(z.string()),
+      /**
+       * La IA simulada: un proveedor sin red ni cuentas que se ofrece como «IA simulada» y solo
+       * registra que recibió el pedido. Está apagada si falta; no es una vía real.
+       */
+      fakeAi: z
+        .strictObject({
+          enabled: z.boolean(),
+          /** Cuánto tarda en «terminar» un pedido (para poder preguntar «¿cómo va mi pedido?»). */
+          delaySec: ranged(0, 600).optional(),
+        })
+        .optional(),
+    })
+    .optional(),
 });
 
 export type JarvisConfig = z.infer<typeof configSchema>;

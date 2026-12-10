@@ -4,6 +4,14 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { deriveKeys } from '../../security/src/cipher.js';
 import { createMemoryStore } from '../../store-memory/src/index.js';
 import type { ProviderRef } from '../src/draft/draft.js';
+import { replies } from '../src/draft/replies.js';
+import {
+  FAKE_PROFILE,
+  FAKE_PROVIDER,
+  FAKE_PROVIDER_ID,
+  REAL_PROVIDERS,
+  type ProviderOption,
+} from '../src/provider/catalog.js';
 import { createTurno, type Entrada, type Salida, type TurnOptions } from '../src/draft/turn.js';
 import { ManualClock } from '../src/runtime/clock.js';
 import {
@@ -17,7 +25,13 @@ import type { Store } from '../src/store/port.js';
 export const INSTALLATION = 'jv-demodemodemodemodemodemode';
 /** Lunes 14 de diciembre de 2026, 10:00 en Guayaquil. */
 export const START = Date.parse('2026-12-14T15:00:00Z');
-export const PROVIDER: ProviderRef = { id: 'ficticio', profile: 'demo' };
+export const PROVIDER: ProviderRef = { id: FAKE_PROVIDER_ID, profile: FAKE_PROFILE };
+export const PROVIDER_NAME = FAKE_PROVIDER.name;
+export const FAKE_OPTION: ProviderOption = { ...FAKE_PROVIDER, profiles: [FAKE_PROFILE] };
+/** Lo que Jarvis dice al enviar a la IA simulada. */
+export const SENT = replies.received(PROVIDER_NAME);
+/** La frase que elige la IA simulada. */
+export const CHOOSE = 'con ia simulada';
 
 export async function harness(settings: { store?: Store; options?: Partial<TurnOptions> } = {}) {
   const clock = new ManualClock(START);
@@ -31,13 +45,16 @@ export async function harness(settings: { store?: Store; options?: Partial<TurnO
   };
   const sent: ExecutionRequest[] = [];
   const state = {
-    provider: PROVIDER as ProviderRef | null,
+    /** Las vías habilitadas ahora; solo la IA simulada, salvo que la prueba diga otra cosa. */
+    enabled: [FAKE_OPTION] as ProviderOption[],
     session: randomUUID(),
     result: 'hecho' as ExecutionResult,
   };
   const options: TurnOptions = {
-    provider: () => state.provider,
-    providerName: () => 'Proveedor ficticio',
+    providers: {
+      known: () => [...REAL_PROVIDERS, FAKE_PROVIDER],
+      enabled: () => state.enabled,
+    },
     timeZone: 'America/Guayaquil',
     calendar: { name: 'Jarvis Pruebas', destino: 'fake' },
     ...settings.options,

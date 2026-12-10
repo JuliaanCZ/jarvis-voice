@@ -1,4 +1,4 @@
-# Preparación: proveedor ficticio. Todos los datos son inventados.
+# Preparación: IA simulada habilitada. Todos los datos son inventados.
 /proveedor ficticio
 
 # Dictado por partes, corrección, borrado y lectura
@@ -26,6 +26,7 @@ continúa
 
 # El contenido cambia: la confirmación vale para la versión nueva
 solo hay tres horas libres al día
+con ia simulada
 /tarde listo, procesa
 /pausar
 listo, procesa
@@ -42,6 +43,7 @@ listo, procesa
 
 # Un envío que falla y un reintento explícito
 comprar cajas medianas
+con ia simulada
 /fallar
 listo, procesa
 listo, procesa

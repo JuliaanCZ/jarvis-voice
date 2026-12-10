@@ -9,14 +9,12 @@ import {
   type CoreDependencies,
   type Entrada,
   type Executor,
-  type ProviderRef,
   type Salida,
   type Store,
 } from '@jarvis/core';
 
 import type { CalendarBinding } from './calendar-binding.js';
-
-const FICTIONAL: ProviderRef = { id: 'ficticio', profile: 'demo' };
+import { providerCatalog } from './providers.js';
 
 export interface GatewayCore {
   turno(entrada: Entrada): Promise<Salida>;
@@ -69,8 +67,7 @@ export async function createGatewayCore(settings: GatewayCoreSettings): Promise<
   let budget: AbortController | null = null;
 
   const turno = createTurno(deps, runtime, {
-    provider: () => FICTIONAL,
-    providerName: () => 'Proveedor ficticio',
+    providers: providerCatalog(config),
     timeZone: config.installation.timezone,
     phrases: config.alexa.phrases,
     maxPromptChars: config.limits.maxPromptChars,

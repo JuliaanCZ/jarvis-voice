@@ -25,4 +25,5 @@ retention: { draftHours: 72, resultDays: 30, auditDays: 90 }
 github:
   { enabled: false, owner: ejemplo, repo: jarvis-resultados, branch: main, pathPrefix: resultados/ }
 remote: { inboxPort: 7000, gatewayPort: 7001, funnelPort: 8443 }
-testing: { faultInjection: [] }
+# La demostración usa la IA simulada: sin red ni cuentas, tarda delaySec en «terminar» cada pedido.
+testing: { faultInjection: [], fakeAi: { enabled: true, delaySec: 20 } }

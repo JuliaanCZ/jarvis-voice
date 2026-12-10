@@ -156,7 +156,11 @@ describe('guion del Echo, pasos 2 a 4', () => {
     );
     expect(await e.jobs()).toEqual([]);
 
-    expect(await e.speak('listo, procesa', 's-1')).toContain('Recibido');
+    // Sin una elección explícita, Jarvis pregunta aunque solo haya una IA habilitada.
+    expect(await e.speak('listo, procesa', 's-1')).toContain('¿Lo hago con IA simulada?');
+    expect(await e.jobs()).toEqual([]);
+    expect(await e.speak('con ia simulada', 's-1')).toContain('Lo haré con IA simulada');
+    expect(await e.speak('listo, procesa', 's-1')).toContain('Enviado a IA simulada');
     expect(await e.jobs()).toHaveLength(1);
     // La misma orden otra vez, sea el mismo `requestId` o uno nuevo: sin un segundo envío.
     await e.speak('listo, procesa', 's-1', 'amzn1.echo-api.request.repetida');

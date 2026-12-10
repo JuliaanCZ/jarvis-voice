@@ -114,6 +114,32 @@ describe('esquema de la instalación', () => {
     expect(check(config).errors).toHaveLength(1);
   });
 
+  it('acepta la IA simulada (testing.fakeAi) y rechaza valores o claves incorrectos', () => {
+    const config = baseConfig();
+    Object.assign(config.testing, { fakeAi: { enabled: true, delaySec: 20 } });
+    expect(check(config).errors).toEqual([]);
+    Object.assign(config.testing, { fakeAi: { enabled: false } });
+    expect(check(config).errors).toEqual([]);
+    Object.assign(config.testing, { fakeAi: { enabled: true, delaySec: 601 } });
+    expect(errorMessages(check(config))).toEqual([
+      'fuera de rango en testing.fakeAi.delaySec: 0–600',
+    ]);
+    Object.assign(config.testing, { fakeAi: { enabled: true, modelo: 'x' } });
+    expect(check(config).errors).toHaveLength(1);
+    Object.assign(config.testing, { fakeAi: { delaySec: 5 } });
+    expect(check(config).errors).toHaveLength(1);
+  });
+
+  it('la IA simulada no habilita ninguna vía real', () => {
+    const config = baseConfig();
+    Object.assign(config.testing, { fakeAi: { enabled: true } });
+    expect(check(config).errors).toEqual([]);
+    config.providers.anthropic.enabled = true;
+    expect(errorMessages(check(config))).toEqual([
+      expect.stringContaining('la vía de IA anthropic no puede habilitarse'),
+    ]);
+  });
+
   it('distingue una clave ausente, un valor no admitido y un tipo incorrecto', () => {
     const config = baseConfig();
     config.installation.mode = 'hibrido';

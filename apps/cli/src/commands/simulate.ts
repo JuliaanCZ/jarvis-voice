@@ -7,6 +7,9 @@ import { randomUUID } from 'node:crypto';
 import type { FakeCalendar, Fault } from '@jarvis/calendar-fake';
 import {
   createTurno,
+  FAKE_PROFILE,
+  FAKE_PROVIDER,
+  REAL_PROVIDERS,
   formatCalendar,
   Outbox,
   Runtime,
@@ -15,7 +18,8 @@ import {
   type Efecto,
   type Entrada,
   type Executor,
-  type ProviderRef,
+  type ProviderCatalog,
+  type ProviderOption,
   type Store,
 } from '@jarvis/core';
 
@@ -31,8 +35,9 @@ const FAULTS: Record<string, Fault> = {
   red: 'network_down',
 };
 
-const FICTIONAL: ProviderRef = { id: 'ficticio', profile: 'demo' };
-const PROVIDER_NAME = 'Proveedor ficticio';
+/** La única IA del simulador es la simulada: el nombre dice siempre que lo es. */
+const PROVIDER_NAME = FAKE_PROVIDER.name;
+const FAKE_OPTION: ProviderOption = { ...FAKE_PROVIDER, profiles: [FAKE_PROFILE] };
 const LATE_MS = 7_000;
 const STEP_MS = 30_000;
 const UNIT_MS: Record<string, number> = { s: 1_000, m: 60_000, h: 3_600_000 };
@@ -45,7 +50,7 @@ export const SIMULATOR_HELP = `Escribe como si hablaras. Controles del simulador
   /calendario-falla after_insert|timeout|red   el siguiente guardado falla así
   /calendario-sano  quitar los fallos del calendario simulado
   /calendario-borra <n>   la persona borra el evento n desde su calendario
-  /proveedor ficticio|ninguno
+  /proveedor simulada|ninguno   habilitar la IA simulada o dejar al simulador sin ninguna IA
   /pausar           dejar en cola los trabajos y los guardados en el calendario
   /reanudar         volver a ejecutar las colas
   /fallar           hacer fallar el siguiente envío
@@ -78,7 +83,7 @@ export async function createSimulator(settings: SimulatorSettings) {
     newId: (kind) => `${kind}-${randomUUID()}`,
     fingerprint: settings.fingerprint,
   };
-  let provider: ProviderRef | null = FICTIONAL;
+  let aiEnabled = true;
   let session: string = randomUUID();
   let last: Entrada | undefined;
   let paused = false;
@@ -101,6 +106,10 @@ export async function createSimulator(settings: SimulatorSettings) {
     },
   };
 
+  const catalog: ProviderCatalog = {
+    known: () => [...REAL_PROVIDERS, FAKE_PROVIDER],
+    enabled: () => (aiEnabled ? [FAKE_OPTION] : []),
+  };
   let runtime: Runtime;
   let outbox: Outbox;
   let turno: ReturnType<typeof createTurno>;
@@ -111,8 +120,7 @@ export async function createSimulator(settings: SimulatorSettings) {
       deliveryReminders: DELIVERY_REMINDERS,
     });
     turno = createTurno(deps, runtime, {
-      provider: () => provider,
-      providerName: () => PROVIDER_NAME,
+      providers: catalog,
       timeZone: SIMULATOR_TIME_ZONE,
       calendar: { name: SIMULATOR_CALENDAR, destino: 'fake' },
       // Antes de leer una propuesta se consulta si el calendario ya la tiene (§5.4).
@@ -266,15 +274,17 @@ export async function createSimulator(settings: SimulatorSettings) {
         note(`la persona borró el evento ${argument} desde su calendario`);
         break;
       }
-      case 'proveedor':
-        if (argument !== 'ficticio' && argument !== 'ninguno') return 'desconocido';
-        provider = argument === 'ficticio' ? FICTIONAL : null;
+      case 'proveedor': {
+        const on = ['ficticio', 'simulada', 'simulado'];
+        if (!on.includes(argument) && argument !== 'ninguno') return 'desconocido';
+        aiEnabled = on.includes(argument);
         note(
-          provider
-            ? `proveedor del escenario: ${PROVIDER_NAME}, cuenta «${provider.profile}»`
-            : 'sin proveedor configurado',
+          aiEnabled
+            ? `IA habilitada en el escenario: ${PROVIDER_NAME}, cuenta «${FAKE_PROFILE}»`
+            : 'ninguna IA habilitada en el escenario',
         );
         break;
+      }
       case 'pausar':
         paused = true;
         note('ejecutor en pausa: los trabajos quedan en cola');
@@ -353,7 +363,7 @@ export async function createSimulator(settings: SimulatorSettings) {
 }
 
 export const SIMULATOR_HEADER = `Simulador de Jarvis: datos ficticios, sin red y sin cuentas.
-Proveedor: ${PROVIDER_NAME}, cuenta «${FICTIONAL.profile}».`;
+IA habilitada: ${PROVIDER_NAME}, cuenta «${FAKE_PROFILE}». Para usarla di «con ${PROVIDER_NAME}».`;
 
 /** Ejecuta un guion con reloj fijo. Devuelve `false` si tenía un control desconocido. */
 export async function runScript(

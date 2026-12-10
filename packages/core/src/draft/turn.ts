@@ -28,6 +28,17 @@ import {
   type LinkedDelivery,
   type ReadingDenial,
 } from '../calendar/index.js';
+import {
+  sameProvider,
+  type ProviderCatalog,
+  type ProviderInfo,
+  type ProviderOption,
+} from '../provider/catalog.js';
+import {
+  detectDictationSelection,
+  detectTurnSelection,
+  type Selection,
+} from '../provider/selection.js';
 import type { AuditEvent, StoreTransaction } from '../store/port.js';
 import type { Action } from '../outbox/action.js';
 import { eventId } from '../outbox/ids.js';
@@ -47,6 +58,7 @@ import {
   READBACK_LIMIT,
   readFragments,
   reopen,
+  withProvider,
   type Draft,
   type PromptKind,
   type ProviderRef,
@@ -79,9 +91,8 @@ export interface Salida {
 }
 
 export interface TurnOptions {
-  /** El proveedor elegido para la instalación; la elección por voz llega en PR-6. */
-  provider(): ProviderRef | null;
-  providerName(id: string): string;
+  /** Las vías de IA conocidas y las habilitadas; ninguna se elige sin que la persona lo diga. */
+  providers: ProviderCatalog;
   timeZone: string;
   phrases?: ControlPhrases;
   maxPromptChars?: number;
@@ -121,9 +132,6 @@ export const SEEN_TTL_MS = 10 * 60_000;
 const HARMLESS: ReadonlySet<Command> = new Set(['cancelar', 'ayuda', 'respuesta_suelta']);
 
 const say = (respuesta: string, ...efectos: Efecto[]): Salida => ({ respuesta, efectos });
-
-const sameProvider = (a: ProviderRef | null, b: ProviderRef | null) =>
-  a?.id === b?.id && a?.profile === b?.profile;
 
 /** Lectura sin el punto final, para que las plantillas no lo dupliquen. */
 const reading = (draft: Draft) => readFragments(draft, READBACK_LIMIT).replace(/\.$/, '');
@@ -193,8 +201,33 @@ class Turn {
     return this.#activeDraft() ?? this.#waitingJob()?.draft;
   }
 
-  #name(provider: ProviderRef): string {
-    return this.options.providerName(provider.id);
+  #info(id: string): ProviderInfo | undefined {
+    return this.options.providers.known().find((provider) => provider.id === id);
+  }
+
+  #name(provider: ProviderRef | ProviderInfo): string {
+    return this.#info(provider.id)?.name ?? provider.id;
+  }
+
+  #enabled(): readonly ProviderOption[] {
+    return this.options.providers.enabled();
+  }
+
+  /** La vía habilitada que corresponde a ese proveedor y perfil, si la hay. */
+  #option(provider: ProviderRef): ProviderOption | undefined {
+    return this.#enabled().find(
+      (option) => option.id === provider.id && option.profiles.includes(provider.profile),
+    );
+  }
+
+  /** El perfil que se conserva si es la misma vía; si no, el primero de la lista. */
+  #refFor(option: ProviderOption, current: ProviderRef | null): ProviderRef {
+    const keep = current?.id === option.id && option.profiles.includes(current.profile);
+    return { id: option.id, profile: keep ? current.profile : option.profiles[0] };
+  }
+
+  #enabledNames(): string[] {
+    return this.#enabled().map((option) => option.name);
   }
 
   /* ---------- cambios ---------- */
@@ -254,12 +287,59 @@ class Turn {
     return { draft: reopen(draft, this.context.now), changedPending };
   }
 
-  #afterEdit(draft: Draft, reply: string, changedPending: boolean): Salida {
-    const provider = draft.provider ?? this.options.provider();
-    const next = { ...draft, provider };
-    if (activeFragments(next).length > 0) this.#ask(next, 'algo_mas');
-    else this.tx.saveDraft(next);
-    return say(changedPending ? `${replies.pendingChanged} ${reply}` : reply);
+  /**
+   * Lo que se dice tras cambiar el contenido. `selection` es lo que el dictado eligió, si algo:
+   * una elección solo se acepta si la vía está habilitada y no contradice la anterior.
+   */
+  #afterEdit(
+    draft: Draft,
+    reply: string,
+    changedPending: boolean,
+    selection: Selection = { kind: 'ninguna' },
+  ): Salida {
+    const lead = (text: string) => (changedPending ? `${replies.pendingChanged} ${text}` : text);
+    if (activeFragments(draft).length === 0) {
+      this.tx.saveDraft(draft);
+      return say(lead(reply));
+    }
+    const enabled = this.#enabled();
+    const options = this.#enabledNames();
+    const disabled = (info: ProviderInfo) =>
+      replies.providerDisabled(info.name, options, info.feminine === true);
+
+    if (selection.kind === 'eleccion') {
+      const info = selection.provider;
+      const option = enabled.find((candidate) => candidate.id === info.id);
+      if (enabled.length === 0) {
+        this.#ask(draft, 'algo_mas');
+        return say(lead(replies.notedNoneEnabled));
+      }
+      if (!option) {
+        this.#ask(draft, 'elegir_proveedor');
+        return say(lead(disabled(info)));
+      }
+      const current = draft.provider;
+      if (current && current.id !== option.id) {
+        // Contradice una elección anterior: no se cambia sin que la persona lo diga.
+        const mentioned = [this.#info(current.id) ?? { name: current.id }, info].map((i) => i.name);
+        this.#ask(draft, 'elegir_proveedor');
+        return say(lead(replies.providerAmbiguous(mentioned, options)));
+      }
+      const provider = this.#refFor(option, current);
+      this.#ask({ ...draft, provider }, 'algo_mas');
+      return say(lead(replies.notedWithProvider(option.name, provider.profile)));
+    }
+    if (selection.kind === 'ambigua') {
+      const mentioned = selection.providers.map((info) => info.name);
+      if (enabled.length === 0) {
+        this.#ask(draft, 'algo_mas');
+        return say(lead(replies.notedNoneEnabled));
+      }
+      this.#ask(draft, 'elegir_proveedor');
+      return say(lead(replies.providerAmbiguous(mentioned, options)));
+    }
+    this.#ask(draft, 'algo_mas');
+    return say(lead(reply));
   }
 
   /* ---------- turnos ---------- */
@@ -458,10 +538,54 @@ class Turn {
 
   #fragment(text: string): Salida {
     const capture = this.#liveCapture();
-    if (!capture) return this.#dictate(text);
+    if (!capture) return this.#dictateOrChoose(text);
     return capture.prompt!.kind === 'pregunta'
       ? this.#answerCapture(capture, text)
       : say(replies.captureWaiting);
+  }
+
+  /**
+   * Un turno completo que nombra un proveedor («con claude», «usa gemini») es una elección; el
+   * nombre solo lo es justo después de preguntar «¿con cuál?». Cualquier otra cosa se dicta.
+   */
+  #dictateOrChoose(text: string): Salida {
+    const focus = this.#focus();
+    const asked =
+      focus !== undefined && currentPrompt(focus, 'elegir_proveedor', this.context) !== null;
+    const turn = detectTurnSelection(text, this.options.providers.known(), { bare: asked });
+    if (turn.kind !== 'eleccion') return this.#dictate(text);
+    return focus ? this.#choose(focus, turn.provider) : say(replies.noDraftForProvider);
+  }
+
+  /** Aplica una elección dicha como orden sobre el borrador (o el pedido que espera confirmación). */
+  #choose(draft: Draft, info: ProviderInfo): Salida {
+    const enabled = this.#enabled();
+    if (enabled.length === 0) return say(replies.noneEnabled);
+    const option = enabled.find((candidate) => candidate.id === info.id);
+    if (!option) {
+      this.#ask(draft, 'elegir_proveedor');
+      return say(replies.providerDisabled(info.name, this.#enabledNames(), info.feminine === true));
+    }
+    const provider = this.#refFor(option, draft.provider);
+
+    let target = draft;
+    let prefix = '';
+    if (draft.status === 'enviado') {
+      const waiting = this.#waitingJob(draft.id);
+      if (!waiting) return say(replies.providerLocked(this.#name(draft.provider ?? info)));
+      // El mismo proveedor: es el pedido que ya espera, se vuelve a leer para confirmarlo.
+      if (sameProvider(waiting.job.provider, provider)) {
+        return this.#confirmPending(waiting.job, draft);
+      }
+      this.#cancelWaiting(draft.id, 'proveedor_cambiado');
+      target = reopen(draft, this.context.now);
+      prefix = `${replies.pendingReplaced} `;
+    }
+    const chosen = sameProvider(target.provider, provider)
+      ? target
+      : withProvider(target, provider, this.context.now);
+    this.#ask(chosen, 'algo_mas');
+    return say(`${prefix}${replies.providerSet(option.name, provider.profile)}`);
   }
 
   /** El destino que se guarda en las propuestas: el ID del calendario, o su nombre en el simulado. */
@@ -766,7 +890,7 @@ class Turn {
           draft: newDraft({
             id: this.deps.newId('b'),
             owner: this.owner,
-            provider: this.options.provider(),
+            provider: null,
             now: this.context.now,
           }),
           changedPending: false,
@@ -776,7 +900,13 @@ class Turn {
     const fragment = { text, requestHash: this.requestHash };
     const corrected = correcting ? correctLast(draft, fragment, this.context.now) : null;
     const next = corrected ?? appendFragment(draft, fragment, this.context.now);
-    return this.#afterEdit(next, corrected ? replies.corrected : replies.noted, changedPending);
+    const selection = detectDictationSelection(text, this.options.providers.known());
+    return this.#afterEdit(
+      next,
+      corrected ? replies.corrected : replies.noted,
+      changedPending,
+      selection,
+    );
   }
 
   #deleteLast(): Salida {
@@ -903,12 +1033,28 @@ class Turn {
 
   /** Crea el trabajo si la pregunta «¿algo más?» sigue vigente para esta versión. */
   #authorizeDraft(draft: Draft): Salida {
-    const provider = this.options.provider();
-    if (!provider) return say(replies.noProvider);
+    const enabled = this.#enabled();
+    if (enabled.length === 0) return say(replies.noneEnabled);
     const attempt = draft.prompt?.kind === 'algo_mas' ? draft.prompt.attempt : 1;
-    if (!sameProvider(draft.provider, provider)) {
-      this.#ask({ ...draft, provider }, 'algo_mas', attempt);
-      return say(replies.providerSet(this.#name(provider), provider.profile));
+
+    const provider = draft.provider;
+    if (provider === null) {
+      // Sin una elección explícita se pregunta, aunque solo quede una opción.
+      this.#ask(draft, 'elegir_proveedor');
+      return say(replies.chooseProvider(this.#enabledNames()));
+    }
+    if (!this.#option(provider)) {
+      // Una vía que dejó de estar habilitada nunca se sustituye por otra.
+      if (draft.status === 'enviado') return say(replies.providerGone(this.#name(provider)));
+      this.#ask(draft, 'elegir_proveedor');
+      const info = this.#info(provider.id);
+      return say(
+        replies.providerDisabled(
+          this.#name(provider),
+          this.#enabledNames(),
+          info?.feminine === true,
+        ),
+      );
     }
     if (!currentPrompt(draft, 'algo_mas', this.context)) {
       this.#ask(draft, 'algo_mas', attempt);
@@ -958,9 +1104,7 @@ class Turn {
 
   /** La misma tarea y la misma clave, con la época y la hora nuevas. */
   #reconfirm(job: Job, draft: Draft): Salida {
-    if (!sameProvider(job.provider, this.options.provider())) {
-      return say(replies.providerGone(this.#name(job.provider)));
-    }
+    if (!this.#option(job.provider)) return say(replies.providerGone(this.#name(job.provider)));
     const queued: Job = {
       ...job,
       status: 'en_cola',
@@ -987,7 +1131,7 @@ class Turn {
       consumedAt: null,
     });
     this.#audit('trabajo_autorizado', draft.id, job.id);
-    return say(replies.received, {
+    return say(replies.received(this.#name(job.provider)), {
       tipo: 'trabajo_autorizado',
       trabajo: job.id,
       intento: job.attempt,
