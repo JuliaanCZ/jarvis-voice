@@ -18,6 +18,7 @@ import {
 } from '@jarvis/security';
 
 import { systemKeyProvider } from '../system-key.js';
+import { openBinding, productionGoogleDeps, type GoogleDeps } from './calendar-binding.js';
 import { calendarFile, loadCalendar, saveCalendar } from './calendar-file.js';
 import type { Output } from './config-validate.js';
 import { createGatewayCore } from './gateway-core.js';
@@ -37,6 +38,10 @@ export interface GatewayDeps {
   /** Producción usa los verificadores oficiales; las pruebas inyectan una firma simulada. */
   verifiers(): { signature: Verifier; timestamp?: Verifier };
   now?: () => number;
+  /** Solo con `calendar.backend: google`. Producción habla con Google; las pruebas, con uno simulado. */
+  google?: GoogleDeps;
+  /** Lo que se espera al calendario dentro de un turno; por omisión 2,5 s. Solo pruebas. */
+  budgetMs?: number;
 }
 
 export const productionDeps: GatewayDeps = {
@@ -65,6 +70,7 @@ export async function openStorage(config: JarvisConfig, db: string, provider: Ke
   return {
     store,
     fingerprint,
+    cipher,
     calendar: { fake, save: () => saveCalendar(file, cipher, config.installation.id, fake) },
   };
 }
@@ -91,7 +97,7 @@ export async function openGateway(
   } catch (error) {
     return { ok: false, code: reportOpenError(error, output) };
   }
-  const { result, config } = loaded;
+  const { result, config, baseDir } = loaded;
   if (!config) {
     output.err(formatResult(result));
     output.err(
@@ -119,7 +125,36 @@ export async function openGateway(
     return { ok: false, code: reportOpenError(error, output) };
   }
 
-  const core = await createGatewayCore({ ...storage, config, now: deps.now });
+  let binding;
+  try {
+    binding = await openBinding({
+      config,
+      baseDir,
+      db: resolve(command.db),
+      cipher: storage.cipher,
+      fake: storage.calendar.fake,
+      saveFake: storage.calendar.save,
+      google: deps.google ?? productionGoogleDeps,
+    });
+  } catch (error) {
+    await storage.store.close();
+    return { ok: false, code: reportOpenError(error, output) };
+  }
+  if (!binding.available()) {
+    output.err(
+      `Google Calendar no está disponible (${binding.unavailableReason()}): no se guardará nada ` +
+        'hasta resolverlo. Revisa «jarvis google status».',
+    );
+  }
+
+  const core = await createGatewayCore({
+    store: storage.store,
+    fingerprint: storage.fingerprint,
+    config,
+    binding,
+    now: deps.now,
+    ...(deps.budgetMs !== undefined ? { budgetMs: deps.budgetMs } : {}),
+  });
   const clock = { now: core.deps.clock.now };
   const service = new AlexaService({
     store: storage.store,

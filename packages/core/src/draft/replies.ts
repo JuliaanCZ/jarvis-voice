@@ -71,6 +71,10 @@ export const replies = {
     '«cambia la fecha», «cambia la hora» o «cambia la duración».',
   notUnderstood: 'No te entendí.',
   nothingToSave: 'No hay nada listo para guardar.',
+  calendarUnavailable:
+    'Ahora no puedo guardar en tu calendario. Revisa Jarvis en tu computadora y vuelve a intentarlo.',
+  destinationChanged:
+    'Eso era para otro calendario y ya no se guarda aquí. Di «cancela» y vuelve a dictarlo.',
   alreadySaved: 'Eso ya quedó guardado; no hice nada más.',
   noCapture: 'No hay un evento a medias.',
   readFirst: 'Antes de guardar tengo que leértelo.',

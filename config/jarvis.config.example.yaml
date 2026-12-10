@@ -15,7 +15,11 @@ alexa:
     save: [si guardalo]
     discard: [si descartalo]
     confirmSwitch: [si cambia]
-calendar: { backend: fake, name: Jarvis Pruebas, reminders: { entrega: [1440, 120] } }
+calendar:
+  backend: fake # fake | google (google exige jarvis google login; ver docs/setup/google-calendar.md)
+  name: Jarvis Pruebas
+  reminders: { entrega: [1440, 120] }
+  google: { clientFile: data/google-client.json, audience: personal } # personal | testing
 providers:
   anthropic: { enabled: false, cli: claude, version: '0.0.0', model: sonnet, profiles: [personal] }
   openai: { enabled: false, cli: codex, version: '0.0.0', profiles: [personal] }

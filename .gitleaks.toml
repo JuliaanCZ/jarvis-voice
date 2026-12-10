@@ -24,3 +24,21 @@ id = "jarvis-workers-host"
 description = "Dirección de un Worker propio"
 regex = '''[a-z0-9-]+\.[a-z0-9-]+\.workers\.dev'''
 keywords = [".workers.dev"]
+
+[[rules]]
+id = "jarvis-google-oauth-client-secret"
+description = "Secreto de un cliente OAuth de Google"
+regex = '''GOCSPX-[A-Za-z0-9_-]{28}'''
+keywords = ["gocspx-"]
+
+[[rules]]
+id = "jarvis-google-oauth-client-id"
+description = "ID de un cliente OAuth de Google (identifica tu proyecto)"
+regex = '''[0-9]{8,}-[a-z0-9]{16,}\.apps\.googleusercontent\.com'''
+keywords = [".apps.googleusercontent.com"]
+
+[[rules]]
+id = "jarvis-google-refresh-token"
+description = "Token de actualización de Google"
+regex = '''\b1//0[A-Za-z0-9_-]{40,}'''
+keywords = ["1//0"]

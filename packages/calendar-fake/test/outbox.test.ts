@@ -1,7 +1,13 @@
 /** La cola de acciones contra el calendario simulado, con núcleo y almacenamiento reales. */
 import { describe, expect, it } from 'vitest';
 
-import { toCalendarEvent } from '../../core/src/calendar/port.js';
+import {
+  CalendarAuthError,
+  CalendarRejectedError,
+  CalendarUncertainError,
+  toCalendarEvent,
+  type CalendarPort,
+} from '../../core/src/calendar/port.js';
 import { base32hex, EVENT_ID_PATTERN, eventId } from '../../core/src/outbox/ids.js';
 import { Outbox } from '../../core/src/outbox/outbox.js';
 import type { Runtime } from '../../core/src/runtime/runtime.js';
@@ -641,5 +647,140 @@ describe('reaprobación por voz: misma propuesta, mismo identificador (SEC-RET-0
       tx.updateProposal({ ...tx.listProposals()[0]!, payload: null }),
     );
     expect(await h.open()).toBe('Hola. ¿Qué necesitas?');
+  });
+});
+
+describe('con un calendario remoto: la autorización se comprueba al enviar y el tiempo es limitado', () => {
+  /** El envío tarda (renovar credenciales, red lenta): `during` ocurre antes de que salga nada. */
+  async function slowInsert(during: (h: Harness) => Promise<void>) {
+    const ctx = await setup();
+    const { h, calendar, calls } = ctx;
+    const slow: CalendarPort = {
+      backend: 'fake',
+      insert: async (...args) => {
+        calls.insert += 1;
+        await during(h);
+        return calendar.insert(...args);
+      },
+      get: calendar.get.bind(calendar),
+      findByDedupe: calendar.findByDedupe.bind(calendar),
+      list: calendar.list.bind(calendar),
+    };
+    await new Outbox(h.deps, h.runtime, slow).procesar();
+    return ctx;
+  }
+
+  it('si la aprobación vence mientras se renuevan credenciales, no sale nada y se pide otra', async () => {
+    const { h, calendar, calls, outbox, status } = await slowInsert((h) =>
+      h.wait(5 * 60_000 + 30_000),
+    );
+    expect(calls.insert).toBe(1);
+    expect(calendar.all()).toEqual([]);
+    expect(await status()).toMatchObject({ status: 'requiere_aprobacion', errorCode: 'vencida' });
+
+    // La misma propuesta y el mismo ID: otra confirmación y el evento se crea una sola vez.
+    const before = await status();
+    await h.open();
+    expect(await h.say('sí, guárdalo')).toBe('Guardada.');
+    await outbox().procesar();
+    expect(calendar.all().map((e) => e.id)).toEqual([before.eventId]);
+    expect(await h.proposals()).toHaveLength(1);
+    expect(await status()).toMatchObject({ id: before.id, status: 'hecha' });
+  });
+
+  it('si cambia la época en ese tiempo, no sale nada', async () => {
+    const { calendar, status } = await slowInsert((h) => h.jump(31_000));
+    expect(calendar.all()).toEqual([]);
+    expect(await status()).toMatchObject({
+      status: 'requiere_aprobacion',
+      errorCode: 'cambio_de_epoca',
+    });
+  });
+
+  it('la señal vencida deja la acción incierta y no se empieza nada más', async () => {
+    const { h, calendar, status } = await setup();
+    const stop = new AbortController();
+    const slow: CalendarPort = {
+      backend: 'fake',
+      insert: async (...args) => {
+        stop.abort();
+        return calendar.insert(...args);
+      },
+      get: calendar.get.bind(calendar),
+      findByDedupe: calendar.findByDedupe.bind(calendar),
+      list: calendar.list.bind(calendar),
+    };
+    await new Outbox(h.deps, h.runtime, slow).procesar({ signal: stop.signal });
+    expect(await status()).toMatchObject({ status: 'incierta', errorCode: 'tiempo_agotado' });
+    expect(calendar.all()).toEqual([]);
+  });
+
+  it('con la señal ya vencida no se consulta ni se escribe: todo queda como estaba', async () => {
+    const { h, calls, outbox, status } = await setup();
+    const stop = new AbortController();
+    stop.abort();
+    expect(await outbox().procesar({ signal: stop.signal })).toBe(0);
+    expect(calls).toEqual({ insert: 0, get: 0 });
+    expect((await status()).status).toBe('pendiente');
+    // Sin límite, la misma acción sigue su curso.
+    expect(await outbox().procesar()).toBe(1);
+    expect((await status()).status).toBe('hecha');
+    void h;
+  });
+
+  it.each([
+    [new CalendarAuthError(), 'requiere_aprobacion', 'google_requiere_autorizacion'],
+    [new CalendarRejectedError('prohibido'), 'fallida', 'rechazada_prohibido'],
+    [
+      new CalendarRejectedError('destino_no_disponible'),
+      'fallida',
+      'rechazada_destino_no_disponible',
+    ],
+    [new CalendarRejectedError('cuota'), 'fallida', 'rechazada_cuota'],
+    [new CalendarUncertainError(), 'incierta', 'incierto'],
+  ] as const)('%s → %s (%s)', async (error, expected, code) => {
+    const { h, calendar, status } = await setup();
+    const failing: CalendarPort = {
+      backend: 'fake',
+      insert: () => Promise.reject(error),
+      get: calendar.get.bind(calendar),
+      findByDedupe: calendar.findByDedupe.bind(calendar),
+      list: calendar.list.bind(calendar),
+    };
+    await new Outbox(h.deps, h.runtime, failing).procesar();
+    expect(await status()).toMatchObject({ status: expected, errorCode: code });
+    expect(calendar.all()).toEqual([]);
+    // Lo rechazado no se repite solo, ni siquiera pasado el tiempo.
+    await h.wait(60_000);
+    const inserts: number[] = [];
+    const again: CalendarPort = {
+      ...failing,
+      insert: (...args) => {
+        inserts.push(1);
+        return failing.insert(...args);
+      },
+    };
+    await new Outbox(h.deps, h.runtime, again).procesar();
+    if (expected !== 'incierta') expect(inserts).toEqual([]);
+  });
+
+  it('un destino que este proceso no atiende no se escribe, ni se consulta, ni cambia de estado', async () => {
+    const { h, calls, calendar, status } = await setup();
+    const outbox = new Outbox(h.deps, h.runtime, calendar, { serves: () => false });
+    expect(await outbox.procesar()).toBe(0);
+    expect(calls).toEqual({ insert: 0, get: 0 });
+    expect(await status()).toMatchObject({ status: 'pendiente', errorCode: null });
+    // Si pasa a atenderlo, sigue con la misma acción.
+    const serving = new Outbox(h.deps, h.runtime, calendar, { serves: (d) => d === CALENDAR });
+    expect(await serving.procesar()).toBe(1);
+    expect((await status()).status).toBe('hecha');
+  });
+
+  it('tampoco se reconcilia lo que corresponde a otro destino', async () => {
+    const { h, calendar, status } = await setup();
+    await h.restart();
+    const outbox = new Outbox(h.deps, h.runtime, calendar, { serves: () => false });
+    expect(await outbox.reconciliar()).toBe(0);
+    expect((await status()).status).toBe('pendiente');
   });
 });

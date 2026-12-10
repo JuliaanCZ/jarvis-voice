@@ -152,3 +152,39 @@ PR-5. Cada control tiene su prueba automática.
   editar eventos con `etag` aprobado (PR-10), varias tareas con IA (PR-11) y las épocas del puente y
   del runner (PR-13 y PR-16).
 - El CI en Ubuntu y Windows se comprueba al abrir el PR; hasta entonces solo se probó en local.
+
+## PR-5 · Google Calendar (con Google simulado)
+
+El código se probó **solo contra un Google simulado**; nada se observó contra Google real (ver
+[ADR-0008](adr/0008-decisiones-pr5.md) y la lista de confirmaciones pendientes).
+
+| Control                 | Qué hace                                                                                                                                                | Pruebas                                   |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
+| Permiso mínimo          | La URL pide solo `calendar.app.created`; otro ámbito concedido no se guarda y se revoca                                                                 | `oauth.test.ts`                           |
+| OAuth de escritorio     | PKCE S256, `state` de un solo uso con ventana, callback solo en `127.0.0.1`, puerto dinámico, 5 intentos inválidos                                      | `oauth.test.ts`, `no-network.test.ts`     |
+| Solo Google, solo HTTPS | El transporte rechaza otros hosts, `http`, puertos y redirecciones; es el único archivo con `fetch`                                                     | `edges.test.ts`, `no-network.test.ts`     |
+| Token cifrado           | El token de actualización y el ID del calendario viven en `<base>.google` con AES-GCM; ni el archivo ni los registros contienen credenciales o canarios | `setup.test.ts`, `google.test.ts`         |
+| Un solo calendario      | El adaptador atiende una lista cerrada de IDs: no `primary`, no IDs de la voz; `calendar list` y el gateway usan solo el vinculado                      | `adapter.test.ts`, `google.test.ts`       |
+| Creación sin duplicar   | Bloqueo de archivo y diario previo con marcador: un resultado incierto exige `--asociar`/`--crear-nuevo`; otra cuenta no crea ni asocia                 | `setup.test.ts`                           |
+| Autorización al enviar  | `beforeSend` tras renovar el token: un cambio de época o una aprobación vencida durante una renovación lenta no escriben; misma propuesta y mismo ID    | `google-limits.test.ts`, `outbox.test.ts` |
+| Plazo de 2,5 s          | La escritura que no responde queda `incierta`, se reconcilia con el mismo ID y la voz nunca dice «Guardada» sin confirmación                            | `google-limits.test.ts`                   |
+| Integración detenida    | `invalid_grant`, dos 401 o un calendario perdido la paran; no se abre ni se guarda captura; lo aprobado para otro destino no se mueve                   | `setup.test.ts`, `google.test.ts`         |
+| Revocación              | Local primero, luego Google; sin red queda pendiente; un gateway en marcha deja de enviar nada en cuanto se deshabilita; conserva calendario y eventos  | `google-revoke.test.ts`, `google.test.ts` |
+| Secretos fuera de Git   | `.gitignore` para el archivo de cliente y reglas de gitleaks para `GOCSPX-`, ID de cliente y `1//0…`                                                    | `gitleaks-rules.test.ts`                  |
+
+### Límites de confianza nuevos
+
+- **Google es no confiable:** un evento solo se da por hecho si su `jv_hash` coincide; las respuestas
+  ilegibles son resultados inciertos, nunca éxitos; los mensajes del servicio no entran en errores.
+- **La URL de autorización** (con `state` y el desafío PKCE) se imprime en la terminal como alternativa si el
+  navegador no se abre; vale una sola vez y expira a los 5 minutos.
+- **El navegador del sistema** se abre con `rundll32`/`open`/`xdg-open` sin shell.
+
+### Riesgos aceptados y pendientes
+
+- Con el permiso mínimo no se puede recuperar un calendario cuya creación se perdió sin que la persona
+  aporte su ID.
+- En el modo Testing el acceso caduca a los 7 días y hay que volver a autorizar.
+- El secreto de un cliente de escritorio no es confidencial para Google, pero se trata como credencial.
+- Comportamiento real de Google sin observar: ver ADR-0008.
+- Faltan, en otros PRs: editar y eliminar eventos con `etag` aprobado (PR-10), la IA (PR-8 en adelante) y el modo nube.

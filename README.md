@@ -30,6 +30,7 @@ pnpm jarvis simulate
 
 El simulador se explica en [la guía](docs/setup/simulador.md). Para probar con un Echo real (Amazon y
 Tailscale), sigue [esta guía](docs/setup/echo-real.md).
+Para guardar en Google Calendar desde el Echo, sigue [esta guía](docs/setup/google-calendar.md).
 
 | Comando                                                   | Qué hace                               |
 | --------------------------------------------------------- | -------------------------------------- |

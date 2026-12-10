@@ -56,6 +56,9 @@ importers:
       '@jarvis/calendar-fake':
         specifier: workspace:*
         version: link:../../packages/calendar-fake
+      '@jarvis/calendar-google':
+        specifier: workspace:*
+        version: link:../../packages/calendar-google
       '@jarvis/config':
         specifier: workspace:*
         version: link:../../packages/config
@@ -101,6 +104,15 @@ importers:
       '@jarvis/core':
         specifier: workspace:*
         version: link:../core
+
+  packages/calendar-google:
+    dependencies:
+      '@jarvis/core':
+        specifier: workspace:*
+        version: link:../core
+      '@jarvis/security':
+        specifier: workspace:*
+        version: link:../security
 
   packages/config:
     dependencies:

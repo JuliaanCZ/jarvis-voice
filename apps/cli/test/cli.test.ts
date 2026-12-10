@@ -131,3 +131,34 @@ describe('jarvis pair y calibrate (proceso real)', () => {
     expect(demo.stdout).toContain('frases cumplen');
   });
 });
+
+describe('jarvis google (proceso real)', () => {
+  it('exige --db, no mezcla resoluciones y rechaza opciones de otro comando', () => {
+    const run = (...args: string[]) =>
+      spawnSync(process.execPath, ['--conditions=jarvis-source', '--import', 'tsx', CLI, ...args], {
+        cwd: ROOT,
+        encoding: 'utf8',
+        env: { ...process.env, JARVIS_SIN_ALMACEN_DEL_SISTEMA: '1' },
+      });
+    expect(run('google').status).toBe(2);
+    expect(run('google', 'login').status).toBe(2);
+    expect(run('google', 'status').status).toBe(2);
+    expect(run('google', 'revoke').status).toBe(2);
+    expect(run('google', 'login', '--db', 'x.db', '--crear-nuevo', '--asociar', 'a').status).toBe(
+      2,
+    );
+    expect(run('google', 'status', '--db', 'x.db', '--crear-nuevo').status).toBe(2);
+    expect(run('google', 'revoke', '--db', 'x.db', '--verificar').status).toBe(2);
+    expect(run('calendar', 'list', '--asociar', 'a').status).toBe(2);
+    // Con la configuración de ejemplo (backend fake) no se abre el navegador ni se toca la red.
+    const fake = run(
+      'google',
+      'login',
+      '--db',
+      'no-se-crea.db',
+      '--file',
+      'config/demo.config.yaml',
+    );
+    expect(fake.status).toBe(1);
+  });
+});

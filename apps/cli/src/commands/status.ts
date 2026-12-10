@@ -65,6 +65,12 @@ export async function statusCommand(
     output.out(`trabajos: ${tally(state.jobs.map((j) => j.status))}`);
     output.out(`propuestas de calendario: ${state.proposals.length}`);
     output.out(`acciones del calendario: ${tally(state.actions.map((a) => a.status))}`);
+    if (config.calendar.backend === 'google') {
+      output.out(
+        'calendario: Google (usa «jarvis google status --db <ruta>» y «jarvis calendar list --db <ruta> --file <ruta>»)',
+      );
+      return 0;
+    }
     const events = storage.calendar.fake
       .all()
       .filter((e) => e.calendarId === config.calendar.name && e.status === 'confirmed').length;

@@ -9,5 +9,9 @@ jarvis.config.yaml
 calibration.json
 data/
 
+# Credenciales de Google: el archivo de cliente OAuth y cualquier copia del que descarga la consola
+google-client*.json
+client_secret*.json
+
 .env*
 *.local.*
