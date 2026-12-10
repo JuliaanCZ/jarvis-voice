@@ -14,7 +14,7 @@ import {
 } from '@jarvis/core';
 
 import type { CalendarBinding } from './calendar-binding.js';
-import { providerCatalog } from './providers.js';
+import { isEnabledIn, providerCatalog } from './providers.js';
 
 export interface GatewayCore {
   turno(entrada: Entrada): Promise<Salida>;
@@ -55,7 +55,11 @@ export async function createGatewayCore(settings: GatewayCoreSettings): Promise<
     newId: (kind) => `${kind}-${randomUUID()}`,
     fingerprint: settings.fingerprint,
   };
-  const runtime = new Runtime(deps);
+  const providers = providerCatalog(config);
+  const runtime = new Runtime(deps, {
+    jobTimeoutMs: config.limits.jobTimeoutSec * 1000,
+    providerEnabled: isEnabledIn(providers),
+  });
   await runtime.arrancar();
   const outbox = new Outbox(deps, runtime, binding.port, {
     deliveryReminders: config.calendar.reminders.entrega,
@@ -67,7 +71,7 @@ export async function createGatewayCore(settings: GatewayCoreSettings): Promise<
   let budget: AbortController | null = null;
 
   const turno = createTurno(deps, runtime, {
-    providers: providerCatalog(config),
+    providers,
     timeZone: config.installation.timezone,
     phrases: config.alexa.phrases,
     maxPromptChars: config.limits.maxPromptChars,

@@ -23,6 +23,8 @@ import {
   type Store,
 } from '@jarvis/core';
 
+import { isEnabledIn } from './providers.js';
+
 /** Lunes 14 de diciembre de 2026, 10:00 en Guayaquil: la hora de los guiones. */
 export const SCRIPT_START = Date.parse('2026-12-14T15:00:00Z');
 export const SIMULATOR_TIME_ZONE = 'America/Guayaquil';
@@ -114,7 +116,7 @@ export async function createSimulator(settings: SimulatorSettings) {
   let outbox: Outbox;
   let turno: ReturnType<typeof createTurno>;
   async function boot() {
-    runtime = new Runtime(deps);
+    runtime = new Runtime(deps, { providerEnabled: isEnabledIn(catalog) });
     await runtime.arrancar();
     outbox = new Outbox(deps, runtime, settings.calendar.fake, {
       deliveryReminders: DELIVERY_REMINDERS,

@@ -43,7 +43,7 @@ import type { AuditEvent, StoreTransaction } from '../store/port.js';
 import type { Action } from '../outbox/action.js';
 import { eventId } from '../outbox/ids.js';
 import { AI_AUTHORIZATION_TTL_MS } from '../runtime/authorization.js';
-import type { CoreDependencies, Runtime } from '../runtime/runtime.js';
+import { PROVIDER_DISABLED, type CoreDependencies, type Runtime } from '../runtime/runtime.js';
 import { ask, currentPrompt, isLate, type TurnContext } from './confirm.js';
 import {
   activeFragments,
@@ -365,8 +365,14 @@ class Turn {
     if (open) parts.push(replies.openDraftNotice);
     if (this.#openCapture()) parts.push(replies.openCaptureNotice);
     if (waiting) {
-      const notice = open ? replies.pendingAfterDraft : replies.pendingNotice;
-      parts.push(notice(this.#name(waiting.job.provider), time(waiting.job)));
+      const name = this.#name(waiting.job.provider);
+      const stopped = waiting.job.errorCode === PROVIDER_DISABLED;
+      const notice = stopped
+        ? replies.providerStoppedNotice
+        : open
+          ? replies.pendingAfterDraft
+          : replies.pendingNotice;
+      parts.push(notice(name, time(waiting.job)));
     }
     const latest = this.#latestJob();
     if (latest?.status === 'interrumpido') {
@@ -940,6 +946,7 @@ class Turn {
 
   /** Antes de reenviar se leen proveedor, cuenta e inicio del encargo (§5.4.1). */
   #confirmPending(job: Job, draft: Draft): Salida {
+    if (!this.#option(job.provider)) return this.#stopForProvider(job);
     this.#ask(draft, 'confirmar_envio');
     const { provider } = job;
     return say(replies.confirmPending(this.#name(provider), provider.profile, reading(draft)));
@@ -1102,9 +1109,17 @@ class Turn {
     return this.#authorize(job, sent, false);
   }
 
+  /** Queda detenido con su motivo; nunca pasa a otra vía por su cuenta. */
+  #stopForProvider(job: Job): Salida {
+    if (job.errorCode !== PROVIDER_DISABLED) {
+      this.tx.updateJob({ ...job, errorCode: PROVIDER_DISABLED, updatedAt: this.context.now });
+    }
+    return say(replies.providerGone(this.#name(job.provider)));
+  }
+
   /** La misma tarea y la misma clave, con la época y la hora nuevas. */
   #reconfirm(job: Job, draft: Draft): Salida {
-    if (!this.#option(job.provider)) return say(replies.providerGone(this.#name(job.provider)));
+    if (!this.#option(job.provider)) return this.#stopForProvider(job);
     const queued: Job = {
       ...job,
       status: 'en_cola',

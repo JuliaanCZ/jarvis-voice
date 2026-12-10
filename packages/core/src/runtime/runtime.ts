@@ -44,7 +44,16 @@ export interface Executor {
 export interface RuntimeOptions {
   jobTimeoutMs?: number;
   retention?: Retention;
+  /**
+   * ¿Sigue habilitada esa vía y ese perfil? Se mira al tomar un trabajo, justo antes de enviarlo:
+   * si ya no, el pedido queda detenido y esperando confirmación; nunca se manda a otra vía. Sin
+   * esta función no se comprueba (solo pruebas del núcleo).
+   */
+  providerEnabled?(provider: ProviderRef): boolean;
 }
+
+/** El motivo con el que queda detenido un pedido cuya vía dejó de estar habilitada. */
+export const PROVIDER_DISABLED = 'proveedor_deshabilitado';
 
 const PURGE_EVERY_MS = 3_600_000;
 
@@ -115,12 +124,21 @@ export class Runtime {
     const { store, clock } = this.deps;
     await store.transaction((tx) => {
       const now = clock.now();
-      for (const job of tx.listJobs()) this.#apply(tx, onTimeout(job, now));
+      for (const job of tx.listJobs()) {
+        this.#apply(tx, onTimeout(job, now) ?? this.#stoppedProvider(job, now));
+      }
       if (now - this.#purgedAt >= PURGE_EVERY_MS) {
         purge(tx, now, this.options.retention ?? DEFAULT_RETENTION);
         this.#purgedAt = now;
       }
     });
+  }
+
+  /** Un pedido en cola cuya vía ya no está habilitada se detiene con un motivo explícito. */
+  #stoppedProvider(job: Job, now: number): Job | null {
+    const enabled = this.options.providerEnabled;
+    if (job.status !== 'en_cola' || !enabled || enabled(job.provider)) return null;
+    return needsConfirmation(job, PROVIDER_DISABLED, now);
   }
 
   #apply(tx: StoreTransaction, job: Job | null): void {
@@ -169,6 +187,12 @@ export class Runtime {
       if (!job) return null;
 
       const now = clock.now();
+      // Antes de consumir nada: una vía deshabilitada no recibe el pedido ni lo recibe otra.
+      const stopped = this.#stoppedProvider(job, now);
+      if (stopped) {
+        this.#apply(tx, stopped);
+        return 'descartado' as const;
+      }
       const authorization = tx.latestAuthorization(job.id);
       const decision = puedeEjecutar(authorization, { epoch: tx.currentEpoch()!.id, now });
       const draft = tx.getDraft(job.draftId);

@@ -45,3 +45,18 @@ respuestas del modelo, los resúmenes y los tipos de encargo son del PR-7; el ru
    PR-6: el encabezado y los nombres (la IA es «IA simulada», no «Proveedor ficticio»), el texto de
    envío («Enviado a IA simulada…») y un paso nuevo, «con ia simulada», antes de cada «listo, procesa».
    El resto del diálogo no cambia.
+7. **A qué queda ligada la autorización.** Después de elegir, Jarvis dice la vía y el perfil y vuelve a
+   preguntar «¿algo más?». Esa pregunta lleva la **versión** del borrador, la **sesión**, la **época**, la
+   vía y el perfil (`providerKey`) y vale 5 minutos. Solo un «listo, procesa» que la encuentra intacta crea
+   el trabajo, que fija versión, vía y perfil en la clave de idempotencia. Un cambio de elección es un
+   cambio de versión y deja atrás la pregunta anterior. Un pedido que espera confirmación se cancela si se
+   cambia de vía (se avisa); un pedido ya enviado no cambia de vía.
+8. **Una vía que se deshabilita antes de ejecutar.** El pedido queda en `requiere_confirmacion` con el
+   código `proveedor_deshabilitado`: es un estado explícito que se anuncia al abrir la sesión y se repite
+   al retomarlo. No se añadió un estado nuevo: el plan fija la lista de estados del trabajo (§4.3) y así
+   el esquema SQL no cambia. Se comprueba al tomar el trabajo (antes de consumir la autorización) y en el
+   mantenimiento cada 5 s. Nunca se envía a otra vía, aunque haya otra habilitada. Si la vía se vuelve a
+   habilitar, «continúa» lee vía, perfil y el inicio del texto y «listo, procesa» reutiliza el mismo
+   trabajo y la misma clave.
+9. **Perfil.** Recuperar o reintentar conserva el perfil del pedido; un perfil que ya no está en la
+   lista cuenta como una vía deshabilitada.

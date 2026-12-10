@@ -60,7 +60,10 @@ export async function harness(settings: { store?: Store; options?: Partial<TurnO
     ...settings.options,
   };
 
-  let runtime = new Runtime(deps);
+  /** La vía y el perfil siguen habilitados: lo que el gateway comprueba antes de enviar. */
+  const providerEnabled = (provider: ProviderRef) =>
+    state.enabled.some((o) => o.id === provider.id && o.profiles.includes(provider.profile));
+  let runtime = new Runtime(deps, { providerEnabled });
   await runtime.arrancar();
   let turno = createTurno(deps, runtime, options);
 
@@ -106,7 +109,7 @@ export async function harness(settings: { store?: Store; options?: Partial<TurnO
       return (await send({ tipo: 'inicio' })).respuesta;
     },
     async restart() {
-      runtime = new Runtime(deps);
+      runtime = new Runtime(deps, { providerEnabled });
       await runtime.arrancar();
       turno = createTurno(deps, runtime, options);
     },

@@ -126,6 +126,9 @@ export const replies = {
   pendingNotice: (name: string, time: string) =>
     `Tu pedido a ${name} de las ${time} no se envió y necesita que lo confirmes. ` +
     'Di «continúa» para revisarlo.',
+  providerStoppedNotice: (name: string, time: string) =>
+    `Tu pedido a ${name} de las ${time} quedó detenido: ${name} ya no está habilitado. ` +
+    'No lo cambio por otra IA; si quieres otra, díctalo de nuevo.',
   pendingAfterDraft: (name: string, time: string) =>
     `También queda sin enviar tu pedido a ${name} de las ${time}.`,
   unsavedNotice: (count: number) =>

@@ -37,6 +37,12 @@ export function enabledOptions(config: JarvisConfig): ProviderOption[] {
   return options;
 }
 
+/** ¿Sigue habilitada esa vía con ese perfil? Es lo que el motor comprueba antes de enviar. */
+export const isEnabledIn =
+  (catalog: ProviderCatalog) =>
+  (provider: { id: string; profile: string }): boolean =>
+    catalog.enabled().some((o) => o.id === provider.id && o.profiles.includes(provider.profile));
+
 /** El catálogo de una instalación; se lee de la configuración una sola vez, al arrancar. */
 export function providerCatalog(config: JarvisConfig): ProviderCatalog {
   const options = enabledOptions(config);
