@@ -91,8 +91,14 @@ respuestas del modelo, los resúmenes y los tipos de encargo son del PR-7; el ru
     gateway (`/demora`, `/colgar`, `/liberar`); la demora corre con el tiempo simulado, así que el guion
     `trabajos-ia` es reproducible bit a bit y los dos guiones anteriores no cambian de salida con la demora 0. Cada ejecución es una línea «ejecutor de prueba: solicitud N …» y `/estado` cuenta los envíos.
     Desde el Echo se recorre el mismo diálogo en una instalación de prueba con
-    `testing.fakeAi: { enabled: true, delaySec: 20 }` (`docs/setup/echo-real.md`, paso 8); sin esa clave
+    `testing.fakeAi: { enabled: true, delaySec: 60 }` (`docs/setup/echo-real.md`, paso 8; la demora retrasa el
+    resultado de un trabajo ya empezado, no su salida); sin esa clave
     el gateway no ofrece ninguna IA y lo dice.
+16. **Aclarar el proveedor bloquea el envío.** Cuando una mención deshabilitada, ambigua o contradictoria
+    obliga a aclarar, el borrador abierto suelta su elección anterior (`provider: null`, versión nueva) y
+    pregunta «¿con cuál?». Como la pregunta puede vencer, cambiar de sesión o ser sustituida por un
+    fragmento nuevo, el bloqueo no depende de ella: sin elección, «listo, procesa» solo vuelve a preguntar.
+    Solo una elección explícita («con …») y una confirmación posterior crean el trabajo.
 
 ## Consecuencias
 

@@ -148,7 +148,7 @@ export function correctLast(draft: Draft, input: NewFragment, now: number): Draf
  * Cambia la elección de proveedor. Es un cambio de versión: la pregunta «¿algo más?» anterior se
  * hizo para otra elección y ya no autoriza nada.
  */
-export function withProvider(draft: Draft, provider: ProviderRef, now: number): Draft {
+export function withProvider(draft: Draft, provider: ProviderRef | null, now: number): Draft {
   expectStatus(draft, 'elegir proveedor', 'abierto');
   return { ...draft, provider, version: draft.version + 1, prompt: null, updatedAt: now };
 }

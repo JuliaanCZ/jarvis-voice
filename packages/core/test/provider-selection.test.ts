@@ -177,12 +177,14 @@ describe('un proveedor mencionado pero deshabilitado', () => {
     expect(await h.say('con claude')).toBe(replies.providerSet('Claude', 'personal'));
   });
 
-  it('como orden: «con gemini» no cambia nada y pregunta', async () => {
+  it('como orden: «con gemini» suelta la elección anterior y pregunta', async () => {
     const h = await withProviders([CLAUDE, CHATGPT]);
     await h.dialogue('organizar la mudanza', 'con claude');
     const reply = await h.say('con gemini');
     expect(reply).toBe(replies.providerDisabled('Gemini', ['Claude', 'ChatGPT']));
-    expect((await h.drafts())[0]!.provider).toEqual({ id: 'anthropic', profile: 'personal' });
+    // Mientras se aclara no queda ninguna elección vigente: hay que volver a elegir.
+    expect((await h.drafts())[0]!.provider).toBeNull();
+    expect(await h.say('listo, procesa')).toBe(replies.chooseProvider(['Claude', 'ChatGPT']));
     await noExecution(h);
   });
 
@@ -224,13 +226,14 @@ describe('menciones ambiguas y frases parciales', () => {
     expect(await h.say('con gemini')).toBe(replies.providerSet('Gemini', 'personal'));
   });
 
-  it('una mención que contradice la elección anterior no la cambia sola', async () => {
+  it('una mención que contradice la elección anterior no la cambia: pide elegir de nuevo', async () => {
     const h = await withProviders([CLAUDE, GEMINI]);
     await h.dialogue('organizar la mudanza', 'con claude');
     const reply = await h.say('haz el plan de la mudanza con gemini');
-    // Un dictado que termina nombrando a otro proveedor no cambia la elección: pregunta.
+    // Un dictado que termina nombrando a otro proveedor no elige a ninguno: se aclara.
     expect(reply).toBe(replies.providerAmbiguous(['Claude', 'Gemini'], ['Claude', 'Gemini']));
-    expect((await h.drafts())[0]!.provider).toEqual({ id: 'anthropic', profile: 'personal' });
+    expect((await h.drafts())[0]!.provider).toBeNull();
+    expect(await h.say('listo, procesa')).toBe(replies.chooseProvider(['Claude', 'Gemini']));
     await noExecution(h);
   });
 

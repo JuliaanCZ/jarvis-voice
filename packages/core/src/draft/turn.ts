@@ -315,14 +315,14 @@ class Turn {
         return say(lead(replies.notedNoneEnabled));
       }
       if (!option) {
-        this.#ask(draft, 'elegir_proveedor');
+        this.#clarify(draft);
         return say(lead(disabled(info)));
       }
       const current = draft.provider;
       if (current && current.id !== option.id) {
         // Contradice una elección anterior: no se cambia sin que la persona lo diga.
         const mentioned = [this.#info(current.id) ?? { name: current.id }, info].map((i) => i.name);
-        this.#ask(draft, 'elegir_proveedor');
+        this.#clarify(draft);
         return say(lead(replies.providerAmbiguous(mentioned, options)));
       }
       const provider = this.#refFor(option, current);
@@ -335,7 +335,7 @@ class Turn {
         this.#ask(draft, 'algo_mas');
         return say(lead(replies.notedNoneEnabled));
       }
-      this.#ask(draft, 'elegir_proveedor');
+      this.#clarify(draft);
       return say(lead(replies.providerAmbiguous(mentioned, options)));
     }
     this.#ask(draft, 'algo_mas');
@@ -571,7 +571,7 @@ class Turn {
     if (enabled.length === 0) return say(replies.noneEnabled);
     const option = enabled.find((candidate) => candidate.id === info.id);
     if (!option) {
-      this.#ask(draft, 'elegir_proveedor');
+      this.#clarify(draft);
       return say(replies.providerDisabled(info.name, this.#enabledNames(), info.feminine === true));
     }
     const provider = this.#refFor(option, draft.provider);
@@ -1041,6 +1041,19 @@ class Turn {
   }
 
   /** Crea el trabajo si la pregunta «¿algo más?» sigue vigente para esta versión. */
+  /**
+   * Hay que aclarar el proveedor: se suelta la elección anterior de un borrador abierto para que
+   * nada salga hasta que la persona vuelva a elegir de forma explícita. Una pregunta vencida, otra
+   * sesión o un fragmento nuevo no lo desbloquean: sin elección, «listo, procesa» solo pregunta.
+   */
+  #clarify(draft: Draft): void {
+    const cleared =
+      draft.status === 'abierto' && draft.provider !== null
+        ? withProvider(draft, null, this.context.now)
+        : draft;
+    this.#ask(cleared, 'elegir_proveedor');
+  }
+
   #authorizeDraft(draft: Draft): Salida {
     const enabled = this.#enabled();
     if (enabled.length === 0) return say(replies.noneEnabled);
@@ -1055,7 +1068,7 @@ class Turn {
     if (!this.#option(provider)) {
       // Una vía que dejó de estar habilitada nunca se sustituye por otra.
       if (draft.status === 'enviado') return say(replies.providerGone(this.#name(provider)));
-      this.#ask(draft, 'elegir_proveedor');
+      this.#clarify(draft);
       const info = this.#info(provider.id);
       return say(
         replies.providerDisabled(
