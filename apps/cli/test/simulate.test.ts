@@ -91,6 +91,43 @@ describe('jarvis simulate', () => {
     expect(text).toContain('Ninguna IA está habilitada');
   });
 
+  it('un pedido en espera con la elección pendiente no sale hasta elegir de nuevo', async () => {
+    const file = script(
+      'aclarar.txt',
+      '/pausar',
+      'organizar la mudanza',
+      'con ia simulada',
+      'listo, procesa',
+      '/desconectar',
+      '/inicio',
+      'con claude',
+      'listo, procesa',
+      'listo, procesa',
+      'continúa',
+      '/reanudar',
+      '/estado',
+      'con ia simulada',
+      'listo, procesa',
+      '/estado',
+    );
+    const { lines, output } = capture();
+    expect(await simulateCommand({ script: file }, output)).toBe(0);
+    const text = lines.join('\n');
+    const [blocked, resolved] = text.split('> con ia simulada\n').slice(-2) as [string, string];
+    // Antes de volver a elegir: cero envíos y el mismo trabajo, todavía sin confirmar.
+    expect(blocked).toContain('Claude no está habilitado');
+    expect(blocked.match(/¿Lo hago con IA simulada\? Dime «con IA simulada»\./g)).toHaveLength(3);
+    expect(blocked).toContain('trabajo 1: requiere_confirmacion (proveedor_sin_aclarar)');
+    expect(blocked).toContain('envíos al ejecutor de prueba: 0');
+    expect(blocked).not.toContain('ejecutor de prueba: solicitud');
+    // Tras elegir y confirmar la lectura: el mismo trabajo, enviado una vez.
+    expect(resolved).toContain('Pedido pendiente para IA simulada');
+    expect(resolved).toContain('el mismo trabajo reconfirmado');
+    expect(resolved.match(/ejecutor de prueba: solicitud 1 /g)).toHaveLength(1);
+    expect(resolved).toContain('envíos al ejecutor de prueba: 1');
+    expect(resolved).not.toContain('trabajo 2:');
+  });
+
   it('los controles de la IA simulada rechazan lo que no entienden', () => {
     const result = jarvis(['simulate'], '/demora\n/demora mucho\n/demora 5s\n/liberar\n/salir\n');
     expect(result.code).toBe(0);

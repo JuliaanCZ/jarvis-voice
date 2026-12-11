@@ -90,3 +90,98 @@ describe('con la aclaración del proveedor pendiente no se envía nada', () => {
     expect(await h.jobs()).toEqual([]);
   });
 });
+
+describe('un pedido que espera confirmación con la aclaración pendiente', () => {
+  const READING = '1. organizar la mudanza 2. es el viernes';
+
+  /** Autorizado, cortado por una suspensión y con la sesión nueva abierta: espera confirmación. */
+  async function waiting() {
+    const h = await started([FAKE_OPTION, CLAUDE]);
+    h.state.enabled = [FAKE_OPTION];
+    await h.say('listo, procesa');
+    const [job] = await h.jobs();
+    await h.jump(31_000);
+    await h.open();
+    expect((await h.statuses())[0]).toBe('requiere_confirmacion');
+    return { h, job: job! };
+  }
+
+  it('«con Claude» deshabilitado → dos «listo, procesa»: cero envíos hasta elegir de nuevo', async () => {
+    const { h, job } = await waiting();
+    expect(await h.say('con claude')).toBe(replies.providerDisabled('Claude', [PROVIDER_NAME]));
+    expect(await h.say('listo, procesa')).toBe(replies.chooseProvider([PROVIDER_NAME]));
+    expect(await h.say('listo, procesa')).toBe(replies.chooseProvider([PROVIDER_NAME]));
+    expect(await h.dispatch()).toBe(0);
+    expect(h.sent).toEqual([]);
+    expect(await h.jobs()).toMatchObject([
+      { id: job.id, status: 'requiere_confirmacion', errorCode: 'proveedor_sin_aclarar' },
+    ]);
+
+    // Elegir de nuevo la IA simulada solo lee; el «listo, procesa» posterior envía, una vez, con el
+    // mismo trabajo y la misma clave.
+    expect(await h.say('con ia simulada')).toBe(
+      replies.confirmPending(PROVIDER_NAME, 'demo', READING),
+    );
+    expect(await h.dispatch()).toBe(0);
+    expect(await h.say('listo, procesa')).toBe(replies.received(PROVIDER_NAME));
+    expect(await h.dispatch()).toBe(1);
+    await h.say('listo, procesa');
+    expect(await h.dispatch()).toBe(0);
+
+    expect(h.sent).toHaveLength(1);
+    expect(h.sent[0]).toMatchObject({ jobId: job.id, idempotencyKey: job.idempotencyKey });
+    expect(await h.jobs()).toHaveLength(1);
+  });
+
+  it('«continúa» no quita el bloqueo mientras la elección siga pendiente', async () => {
+    const { h, job } = await waiting();
+    await h.say('con claude');
+    expect(await h.say('continúa')).toBe(replies.chooseProvider([PROVIDER_NAME]));
+    expect(await h.say('¿qué entendiste?')).toBe(replies.chooseProvider([PROVIDER_NAME]));
+    expect(await h.say('listo, procesa')).toBe(replies.chooseProvider([PROVIDER_NAME]));
+    expect(await h.say('continúa')).toBe(replies.chooseProvider([PROVIDER_NAME]));
+    expect(await h.say('listo, procesa')).toBe(replies.chooseProvider([PROVIDER_NAME]));
+    expect(await h.dispatch()).toBe(0);
+    expect(h.sent).toEqual([]);
+    expect((await h.jobs())[0]).toMatchObject({ id: job.id, errorCode: 'proveedor_sin_aclarar' });
+  });
+
+  it('el bloqueo sobrevive a una sesión nueva, a otra época y a una pregunta vencida', async () => {
+    const { h } = await waiting();
+    await h.say('con claude');
+    await h.wait(5 * 60_000 + 1_000);
+    expect(await h.say('listo, procesa')).toBe(replies.chooseProvider([PROVIDER_NAME]));
+    await h.restart();
+    const greeting = await h.open();
+    expect(greeting).toContain('espera que aclares');
+    expect(greeting).toContain(PROVIDER_NAME);
+    expect(await h.say('¿cómo va mi pedido?')).toContain('espera que aclares');
+    expect(await h.say('continúa')).toBe(replies.chooseProvider([PROVIDER_NAME]));
+    expect(await h.say('listo, procesa')).toBe(replies.chooseProvider([PROVIDER_NAME]));
+    expect(await h.dispatch()).toBe(0);
+    expect(h.sent).toEqual([]);
+  });
+
+  it('«reintenta» tampoco esquiva la aclaración', async () => {
+    const { h, job } = await waiting();
+    await h.say('con claude');
+    expect(await h.say('reintenta')).toBe(replies.chooseProvider([PROVIDER_NAME]));
+    expect(await h.say('listo, procesa')).toBe(replies.chooseProvider([PROVIDER_NAME]));
+    expect(await h.dispatch()).toBe(0);
+    expect(await h.jobs()).toMatchObject([{ id: job.id, status: 'requiere_confirmacion' }]);
+  });
+
+  it('elegir otra IA habilitada cancela el pedido viejo y pide su propia confirmación', async () => {
+    const { h } = await waiting();
+    h.state.enabled = [FAKE_OPTION, CLAUDE];
+    await h.say('con gemini');
+    expect(await h.say('con claude')).toBe(
+      `${replies.pendingReplaced} ${replies.providerSet('Claude', 'personal')}`,
+    );
+    expect((await h.statuses())[0]).toBe('cancelado');
+    expect(await h.dispatch()).toBe(0);
+    await h.say('listo, procesa');
+    await h.dispatch();
+    expect(h.sent.map((r) => r.provider.id)).toEqual(['anthropic']);
+  });
+});

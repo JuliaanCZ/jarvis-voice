@@ -145,6 +145,9 @@ export const replies = {
   providerStoppedNotice: (name: string, time: string) =>
     `Tu pedido a ${name} de las ${time} quedó detenido: ${name} ya no está habilitado. ` +
     'No lo cambio por otra IA; si quieres otra, díctalo de nuevo.',
+  providerUnclearNotice: (name: string, time: string, options: string[]) =>
+    `Tu pedido a ${name} de las ${time} espera que aclares con qué IA lo envío: ${joinNames(options)}. ` +
+    'No lo envío hasta que elijas.',
   pendingAfterDraft: (name: string, time: string) =>
     `También queda sin enviar tu pedido a ${name} de las ${time}.`,
   unsavedNotice: (count: number) =>

@@ -55,6 +55,12 @@ export interface RuntimeOptions {
 /** El motivo con el que queda detenido un pedido cuya vía dejó de estar habilitada. */
 export const PROVIDER_DISABLED = 'proveedor_deshabilitado';
 
+/**
+ * Un pedido que espera confirmación mientras hay que aclarar el proveedor (una mención deshabilitada
+ * o ambigua): no se lee ni se confirma hasta que la persona vuelva a elegir de forma explícita.
+ */
+export const PROVIDER_UNCLEAR = 'proveedor_sin_aclarar';
+
 const PURGE_EVERY_MS = 3_600_000;
 
 const EVENT_FOR: Partial<Record<JobStatus, AuditEvent>> = {

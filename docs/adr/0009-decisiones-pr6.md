@@ -100,6 +100,16 @@ respuestas del modelo, los resúmenes y los tipos de encargo son del PR-7; el ru
     fragmento nuevo, el bloqueo no depende de ella: sin elección, «listo, procesa» solo vuelve a preguntar.
     Solo una elección explícita («con …») y una confirmación posterior crean el trabajo.
 
+17. **La aclaración también bloquea un pedido que espera confirmación.** Un pedido en
+    `requiere_confirmacion` conserva su proveedor (es el mismo trabajo y la misma clave), así que no se
+    puede soltar la elección como en un borrador abierto. En su lugar queda marcado con el código
+    `proveedor_sin_aclarar`, que sobrevive a la pregunta, a la sesión y a la época. Mientras esté, ni
+    «continúa» ni «¿qué entendiste?» ni «listo, procesa» ni «reintenta» lo leen, lo confirman o lo
+    sustituyen: solo preguntan «¿con cuál?». «Con IA simulada» (la misma vía) quita la marca, lee el
+    pedido y pregunta «¿lo envío?»; el «listo, procesa» siguiente lo envía una vez, con el mismo trabajo y
+    la misma clave. Elegir otra vía habilitada cancela el pedido y pide una confirmación propia. Al abrir
+    la skill y en «¿cómo va mi pedido?» se dice que espera la aclaración.
+
 ## Consecuencias
 
 - Los guiones anteriores incorporan un paso explícito de elección; a cambio, ningún trabajo puede existir

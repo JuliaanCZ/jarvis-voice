@@ -43,7 +43,12 @@ import type { AuditEvent, StoreTransaction } from '../store/port.js';
 import type { Action } from '../outbox/action.js';
 import { eventId } from '../outbox/ids.js';
 import { AI_AUTHORIZATION_TTL_MS } from '../runtime/authorization.js';
-import { PROVIDER_DISABLED, type CoreDependencies, type Runtime } from '../runtime/runtime.js';
+import {
+  PROVIDER_DISABLED,
+  PROVIDER_UNCLEAR,
+  type CoreDependencies,
+  type Runtime,
+} from '../runtime/runtime.js';
 import { ask, currentPrompt, isLate, type TurnContext } from './confirm.js';
 import {
   activeFragments,
@@ -367,11 +372,14 @@ class Turn {
     if (waiting) {
       const name = this.#name(waiting.job.provider);
       const stopped = waiting.job.errorCode === PROVIDER_DISABLED;
-      const notice = stopped
-        ? replies.providerStoppedNotice
-        : open
-          ? replies.pendingAfterDraft
-          : replies.pendingNotice;
+      const unclear = waiting.job.errorCode === PROVIDER_UNCLEAR;
+      const notice = unclear
+        ? (n: string, at: string) => replies.providerUnclearNotice(n, at, this.#enabledNames())
+        : stopped
+          ? replies.providerStoppedNotice
+          : open
+            ? replies.pendingAfterDraft
+            : replies.pendingNotice;
       parts.push(notice(name, time(waiting.job)));
     }
     const latest = this.#latestJob();
@@ -583,7 +591,13 @@ class Turn {
       if (!waiting) return say(replies.providerLocked(this.#name(draft.provider ?? info)));
       // El mismo proveedor: es el pedido que ya espera, se vuelve a leer para confirmarlo.
       if (sameProvider(waiting.job.provider, provider)) {
-        return this.#confirmPending(waiting.job, draft);
+        // La elección explícita resuelve la aclaración; sigue siendo el mismo trabajo y la misma clave.
+        const job =
+          waiting.job.errorCode === PROVIDER_UNCLEAR
+            ? { ...waiting.job, errorCode: null, updatedAt: this.context.now }
+            : waiting.job;
+        if (job !== waiting.job) this.tx.updateJob(job);
+        return this.#confirmPending(job, draft);
       }
       this.#cancelWaiting(draft.id, 'proveedor_cambiado');
       target = reopen(draft, this.context.now);
@@ -949,6 +963,7 @@ class Turn {
   /** Antes de reenviar se leen proveedor, cuenta e inicio del encargo (§5.4.1). */
   #confirmPending(job: Job, draft: Draft): Salida {
     if (!this.#option(job.provider)) return this.#stopForProvider(job);
+    if (job.errorCode === PROVIDER_UNCLEAR) return this.#stillUnclear(draft);
     this.#ask(draft, 'confirmar_envio');
     const { provider } = job;
     return say(replies.confirmPending(this.#name(provider), provider.profile, reading(draft)));
@@ -1047,6 +1062,18 @@ class Turn {
    * sesión o un fragmento nuevo no lo desbloquean: sin elección, «listo, procesa» solo pregunta.
    */
   #clarify(draft: Draft): void {
+    if (draft.status === 'enviado') {
+      // El pedido que espera confirmación queda bloqueado: ni «continúa» ni «listo, procesa» lo leen
+      // o lo envían hasta que se elija de nuevo (el mismo trabajo y la misma clave si se repite).
+      const waiting = this.#waitingJob(draft.id);
+      if (waiting && waiting.job.errorCode !== PROVIDER_UNCLEAR) {
+        this.tx.updateJob({
+          ...waiting.job,
+          errorCode: PROVIDER_UNCLEAR,
+          updatedAt: this.context.now,
+        });
+      }
+    }
     const cleared =
       draft.status === 'abierto' && draft.provider !== null
         ? withProvider(draft, null, this.context.now)
@@ -1054,9 +1081,22 @@ class Turn {
     this.#ask(cleared, 'elegir_proveedor');
   }
 
+  /** El pedido sin enviar de ese borrador, si está bloqueado por una aclaración pendiente. */
+  #unclear(draftId: string): Job | undefined {
+    return this.#waitingJob(draftId)?.job.errorCode === PROVIDER_UNCLEAR
+      ? this.#waitingJob(draftId)?.job
+      : undefined;
+  }
+
+  #stillUnclear(draft: Draft): Salida {
+    this.#ask(draft, 'elegir_proveedor');
+    return say(replies.chooseProvider(this.#enabledNames()));
+  }
+
   #authorizeDraft(draft: Draft): Salida {
     const enabled = this.#enabled();
     if (enabled.length === 0) return say(replies.noneEnabled);
+    if (draft.status === 'enviado' && this.#unclear(draft.id)) return this.#stillUnclear(draft);
     const attempt = draft.prompt?.kind === 'algo_mas' ? draft.prompt.attempt : 1;
 
     const provider = draft.provider;
@@ -1135,6 +1175,7 @@ class Turn {
   /** La misma tarea y la misma clave, con la época y la hora nuevas. */
   #reconfirm(job: Job, draft: Draft): Salida {
     if (!this.#option(job.provider)) return this.#stopForProvider(job);
+    if (job.errorCode === PROVIDER_UNCLEAR) return this.#stillUnclear(draft);
     const queued: Job = {
       ...job,
       status: 'en_cola',
@@ -1202,7 +1243,9 @@ class Turn {
         return say(
           job.errorCode === PROVIDER_DISABLED
             ? replies.providerStoppedNotice(name, at)
-            : replies.orderWaiting(name, at),
+            : job.errorCode === PROVIDER_UNCLEAR
+              ? replies.providerUnclearNotice(name, at, this.#enabledNames())
+              : replies.orderWaiting(name, at),
         );
     }
   }
@@ -1219,6 +1262,7 @@ class Turn {
       return say(job.status === 'necesita_datos' ? replies.retryNeedsData : replies.retryCancelled);
     }
     const draft = this.tx.getDraft(job.draftId);
+    if (job.errorCode === PROVIDER_UNCLEAR && draft) return this.#stillUnclear(draft);
     if (draft?.status !== 'enviado' || draft.fragments.length === 0) {
       return say(replies.contentGone);
     }
