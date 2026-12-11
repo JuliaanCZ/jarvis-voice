@@ -323,6 +323,14 @@ Recorre este diálogo (di cada frase tras «Alexa, abre asistente jarvis» o con
 
 El mismo recorrido se puede repetir sin Echo con el simulador (`docs/setup/simulador.md`).
 
+### Resultado de la prueba física del PR-6
+
+- Desde el Echo en `es-US` se comprobó el diálogo de selección de la IA simulada, el rechazo de una
+  vía deshabilitada y el envío tras elegir y confirmar. El estado local registró un solo trabajo
+  simulado completado en su primer intento.
+- El reinicio con un trabajo en cola y el bloqueo de la reconfirmación mientras falta aclarar el
+  proveedor se verificaron en el simulador y en pruebas automatizadas.
+
 ## Qué mirar cuando algo falla
 
 | Síntoma                                      | Causa probable                                                                      |
