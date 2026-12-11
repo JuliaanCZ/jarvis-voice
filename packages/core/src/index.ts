@@ -16,3 +16,5 @@ export * from './outbox/index.js';
 export * from './identity/identity.js';
 export * from './identity/pairing.js';
 export * from './draft/replies.js';
+export * from './provider/catalog.js';
+export * from './provider/selection.js';

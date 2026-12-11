@@ -17,7 +17,12 @@ export interface ProviderRef {
 }
 
 export type PromptKind =
-  'algo_mas' | 'dictar_correccion' | 'confirmar_descarte' | 'confirmar_envio';
+  | 'algo_mas'
+  | 'dictar_correccion'
+  | 'confirmar_descarte'
+  | 'confirmar_envio'
+  /** «¿Con cuál lo hago?»: lo único que la contesta es el nombre de un proveedor habilitado. */
+  | 'elegir_proveedor';
 
 /** La última pregunta de Jarvis. Una confirmación solo vale contra la pregunta vigente. */
 export interface Prompt {
@@ -28,6 +33,11 @@ export interface Prompt {
   askedAt: number;
   /** Intento que crearía la confirmación (§4.3). */
   attempt: number;
+  /**
+   * El proveedor y el perfil por los que se preguntó (`providerKey`). Una confirmación solo vale
+   * contra la pregunta hecha para la elección vigente; un borrador antiguo sin esto no vale.
+   */
+  providerKey?: string;
 }
 
 export interface Draft {
@@ -132,6 +142,15 @@ export function correctLast(draft: Draft, input: NewFragment, now: number): Draf
   expectStatus(draft, 'corregir', 'abierto');
   const fragments = markLast(draft, 'reemplazado');
   return fragments && withContent(draft, [...fragments, nextFragment(draft, input)], now);
+}
+
+/**
+ * Cambia la elección de proveedor. Es un cambio de versión: la pregunta «¿algo más?» anterior se
+ * hizo para otra elección y ya no autoriza nada.
+ */
+export function withProvider(draft: Draft, provider: ProviderRef | null, now: number): Draft {
+  expectStatus(draft, 'elegir proveedor', 'abierto');
+  return { ...draft, provider, version: draft.version + 1, prompt: null, updatedAt: now };
 }
 
 function moveTo(draft: Draft, status: DraftStatus, now: number): Draft {

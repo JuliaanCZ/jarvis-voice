@@ -3,9 +3,9 @@ import { describe, expect, it } from 'vitest';
 import { replies } from '../src/draft/replies.js';
 import { createTurno } from '../src/draft/turn.js';
 import { Runtime } from '../src/runtime/runtime.js';
-import { harness, type Harness } from './harness.js';
+import { CHOOSE, FAKE_OPTION, harness, PROVIDER_NAME, SENT, type Harness } from './harness.js';
 
-const dictate = (h: Harness) => h.dialogue('organizar la mudanza', 'es el viernes');
+const dictate = (h: Harness) => h.dialogue('organizar la mudanza', 'es el viernes', CHOOSE);
 
 describe('dictado', () => {
   it('tres fragmentos, corrección, borrado y «¿qué entendiste?»', async () => {
@@ -89,7 +89,7 @@ describe('silencio, cancelación y descarte', () => {
     await h.silence();
     expect(await h.say('listo, procesa')).toBe(replies.askMoreFirst);
     expect(await h.jobs()).toEqual([]);
-    expect(await h.say('listo, procesa')).toBe(replies.received);
+    expect(await h.say('listo, procesa')).toBe(SENT);
   });
 
   it('descartar exige «sí, descártalo» con la pregunta vigente', async () => {
@@ -122,7 +122,7 @@ describe('confirmación', () => {
     const h = await harness();
     await dictate(h);
     const first = await h.send({ texto: 'listo, procesa' });
-    expect(first.respuesta).toBe(replies.received);
+    expect(first.respuesta).toBe(SENT);
     expect(first.efectos).toMatchObject([{ tipo: 'trabajo_autorizado', intento: 1 }]);
     expect(await h.say('listo, procesa')).toBe(replies.alreadyInProgress);
     expect(await h.dispatch()).toBe(1);
@@ -137,6 +137,7 @@ describe('confirmación', () => {
     const fragment = h.entry({ texto: 'uno' });
     await h.turno(fragment);
     expect((await h.turno(fragment)).respuesta).toBe(replies.repeatedRequest);
+    await h.say(CHOOSE);
     const confirm = h.entry({ texto: 'listo, procesa' });
     await h.turno(confirm);
     expect(await h.turno(confirm)).toEqual({ respuesta: replies.repeatedRequest, efectos: [] });
@@ -169,7 +170,8 @@ describe('confirmación', () => {
     await h.say('listo, procesa');
     await h.dispatch();
     const [job] = await h.jobs();
-    expect(job!.draftVersion).toBe(3);
+    // Dos fragmentos, la elección del proveedor y el tercer fragmento.
+    expect(job!.draftVersion).toBe(4);
     expect(h.sent[0]!.content).toContain('tres horas libres');
   });
 
@@ -178,7 +180,7 @@ describe('confirmación', () => {
     await dictate(h);
     await h.wait(5 * 60_000);
     expect(await h.say('listo, procesa')).toBe(replies.askMoreFirst);
-    expect(await h.say('listo, procesa')).toBe(replies.received);
+    expect(await h.say('listo, procesa')).toBe(SENT);
   });
 
   it('SEC-CONF-06: una orden citada dentro de un fragmento es texto', async () => {
@@ -199,7 +201,7 @@ describe('confirmación', () => {
     expect(await h.jobs()).toEqual([]);
     expect((await h.drafts())[0]!.fragments).toHaveLength(2);
     expect((await late('ayuda')).respuesta).toBe(replies.help);
-    expect(await h.say('listo, procesa')).toBe(replies.received);
+    expect(await h.say('listo, procesa')).toBe(SENT);
   });
 
   it('una confirmación de hasta 6 s sí vale', async () => {
@@ -207,34 +209,45 @@ describe('confirmación', () => {
     await dictate(h);
     // `send` avanza 1 s antes de atender.
     const reply = await h.send({ texto: 'listo, procesa', hora: h.clock.now() - 5_000 });
-    expect(reply.respuesta).toBe(replies.received);
+    expect(reply.respuesta).toBe(SENT);
   });
 
-  it('sin proveedor no envía; al configurarlo vuelve a preguntar', async () => {
+  it('sin ninguna IA habilitada no envía y lo dice', async () => {
     const h = await harness();
-    h.state.provider = null;
-    await dictate(h);
-    expect(await h.say('listo, procesa')).toBe(replies.noProvider);
-    h.state.provider = { id: 'ficticio', profile: 'demo' };
-    expect(await h.say('listo, procesa')).toBe(replies.providerSet('Proveedor ficticio', 'demo'));
+    h.state.enabled = [];
+    await h.dialogue('organizar la mudanza', 'es el viernes');
+    expect(await h.say('listo, procesa')).toBe(replies.noneEnabled);
+    expect(replies.noneEnabled).toContain('Ninguna IA está habilitada');
     expect(await h.jobs()).toEqual([]);
-    expect(await h.say('listo, procesa')).toBe(replies.received);
+    expect(await h.dispatch()).toBe(0);
   });
 
-  it('cambiar de cuenta después de la pregunta exige otra confirmación', async () => {
+  it('habilitar una IA después no elige nada solo: hay que decirlo', async () => {
+    const h = await harness();
+    h.state.enabled = [];
+    await h.dialogue('organizar la mudanza', 'es el viernes');
+    expect(await h.say('listo, procesa')).toBe(replies.noneEnabled);
+    h.state.enabled = [FAKE_OPTION];
+    expect(await h.say('listo, procesa')).toBe(replies.chooseProvider([PROVIDER_NAME]));
+    expect(await h.jobs()).toEqual([]);
+    expect(await h.say(CHOOSE)).toBe(replies.providerSet(PROVIDER_NAME, 'demo'));
+    expect(await h.say('listo, procesa')).toBe(SENT);
+  });
+
+  it('una vía que se deshabilita después de la pregunta no envía ni se sustituye', async () => {
     const h = await harness();
     await dictate(h);
-    h.state.provider = { id: 'ficticio', profile: 'otra' };
-    expect(await h.say('listo, procesa')).toBe(replies.providerSet('Proveedor ficticio', 'otra'));
-    await h.say('listo, procesa');
-    expect((await h.jobs())[0]!.provider.profile).toBe('otra');
+    h.state.enabled = [{ ...FAKE_OPTION, profiles: ['otra'] }];
+    expect(await h.say('listo, procesa')).toBe(
+      replies.providerDisabled(PROVIDER_NAME, [PROVIDER_NAME], true),
+    );
+    expect(await h.jobs()).toEqual([]);
   });
 
   it('antes de arrancar responde que se está poniendo al día', async () => {
     const h = await harness();
     const turno = createTurno(h.deps, new Runtime(h.deps), {
-      provider: () => null,
-      providerName: (id) => id,
+      providers: { known: () => [], enabled: () => [] },
       timeZone: 'UTC',
     });
     expect((await turno(h.entry({ texto: 'uno' }))).respuesta).toBe(replies.catchingUp);
@@ -267,15 +280,11 @@ describe('SEC-RET-08: pedido pendiente tras una desconexión', () => {
     expect(h.sent).toEqual([]);
     expect(await h.statuses()).toEqual(['requiere_confirmacion']);
 
-    expect(await h.open()).toContain('Tu pedido a Proveedor ficticio de las 10:00 no se envió');
+    expect(await h.open()).toContain(`Tu pedido a ${PROVIDER_NAME} de las 10:00 no se envió`);
     // La primera frase solo lee y pregunta.
     const reading = await h.say('listo, procesa');
     expect(reading).toBe(
-      replies.confirmPending(
-        'Proveedor ficticio',
-        'demo',
-        '1. organizar la mudanza 2. es el viernes',
-      ),
+      replies.confirmPending(PROVIDER_NAME, 'demo', '1. organizar la mudanza 2. es el viernes'),
     );
     expect(await h.dispatch()).toBe(0);
 
@@ -315,7 +324,7 @@ describe('SEC-RET-08: pedido pendiente tras una desconexión', () => {
     await h.restart();
     await h.say('continúa');
     expect(await h.say('y hacen falta cajas')).toBe(`${replies.pendingChanged} ${replies.noted}`);
-    expect(await h.say('listo, procesa')).toBe(replies.received);
+    expect(await h.say('listo, procesa')).toBe(SENT);
     await h.dispatch();
     expect(await h.statuses()).toEqual(['cancelado', 'hecho']);
     const jobs = await h.jobs();
@@ -351,7 +360,7 @@ describe('SEC-RET-08: pedido pendiente tras una desconexión', () => {
     await dictate(h);
     await h.say('listo, procesa');
     await h.restart();
-    await h.say('otro asunto');
+    await h.dialogue('otro asunto', CHOOSE);
     const greeting = await h.open();
     expect(greeting).toContain(replies.openDraftNotice);
     expect(greeting).toContain('También queda sin enviar');
@@ -368,8 +377,8 @@ describe('SEC-RET-08: pedido pendiente tras una desconexión', () => {
     await h.say('listo, procesa');
     await h.restart();
     await h.say('continúa');
-    h.state.provider = null;
-    expect(await h.say('listo, procesa')).toBe(replies.providerGone('Proveedor ficticio'));
+    h.state.enabled = [];
+    expect(await h.say('listo, procesa')).toBe(replies.providerGone(PROVIDER_NAME));
     expect(await h.dispatch()).toBe(0);
   });
 
@@ -551,7 +560,7 @@ describe('privacidad y retención', () => {
   it('SEC-LOG-01: la auditoría no contiene texto dictado ni identificadores externos', async () => {
     const h = await harness();
     h.state.result = 'fallido';
-    await h.dialogue(canary, `${canary} otra vez`, '¿qué entendiste?', 'listo, procesa');
+    await h.dialogue(canary, `${canary} otra vez`, '¿qué entendiste?', CHOOSE, 'listo, procesa');
     await h.dispatch();
     await h.dialogue('reintenta', 'listo, procesa');
     await h.restart();

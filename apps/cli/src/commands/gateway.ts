@@ -22,6 +22,7 @@ import { openBinding, productionGoogleDeps, type GoogleDeps } from './calendar-b
 import { calendarFile, loadCalendar, saveCalendar } from './calendar-file.js';
 import type { Output } from './config-validate.js';
 import { createGatewayCore } from './gateway-core.js';
+import { fakeAiSettings } from './providers.js';
 
 /** Muy por encima de lo que genera un Echo, muy por debajo de lo que sirve a un atacante. */
 export const RATE_LIMIT = { max: 60, windowMs: 60_000 } as const;
@@ -182,6 +183,12 @@ export async function openGateway(
   const listener = await startListener(gateway, {
     port: command.port ?? config.remote.gatewayPort,
   });
+  if (fakeAiSettings(config).enabled) {
+    output.out(
+      'AVISO: la IA simulada está habilitada (testing.fakeAi): los pedidos «se envían» a una IA ' +
+        'ficticia, sin red ni cuentas. Es solo para pruebas.',
+    );
+  }
   const timer = setInterval(() => {
     core.tick().catch(() => output.err('no se pudo actualizar el estado'));
   }, TICK_MS);

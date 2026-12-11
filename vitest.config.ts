@@ -19,6 +19,7 @@ export default defineConfig({
         'packages/security/src/**': { lines: 90, branches: 90 },
         'packages/alexa/src/**': { lines: 90, branches: 90 },
         'packages/gateway/src/**': { lines: 90, branches: 90 },
+        'packages/ai-fake/src/**': { lines: 90, branches: 90 },
         'packages/calendar-fake/src/**': { lines: 90, branches: 90 },
         'packages/calendar-google/src/**': { lines: 90, branches: 90 },
         'packages/store-memory/src/**': { lines: 90, branches: 90 },

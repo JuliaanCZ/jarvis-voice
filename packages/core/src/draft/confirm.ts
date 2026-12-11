@@ -1,4 +1,5 @@
 /** Cuándo una confirmación por voz vale (plan §4.3, S-9 y S-10). */
+import { providerKey } from '../provider/catalog.js';
 import type { Draft, Prompt, PromptKind } from './draft.js';
 
 export const PROMPT_TTL_MS = 5 * 60_000;
@@ -22,6 +23,8 @@ export function currentPrompt(draft: Draft, kind: PromptKind, context: TurnConte
     prompt.version === draft.version &&
     prompt.sessionHash === context.sessionHash &&
     prompt.epoch === context.epoch &&
+    // Una pregunta hecha para otro proveedor o perfil no vale para la elección de ahora.
+    (prompt.providerKey ?? '') === providerKey(draft.provider) &&
     age >= 0 &&
     age <= PROMPT_TTL_MS;
   return valid ? prompt : null;
@@ -37,6 +40,7 @@ export function ask(draft: Draft, kind: PromptKind, context: TurnContext, attemp
       epoch: context.epoch,
       askedAt: context.now,
       attempt,
+      providerKey: providerKey(draft.provider),
     },
     updatedAt: context.now,
   };

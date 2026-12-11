@@ -59,11 +59,20 @@ async function interactive(storage: Awaited<ReturnType<typeof openStorage>>, out
     simulator.tick().catch(() => output.err('no se pudo actualizar el estado'));
   }, TICK_MS);
   const input = createInterface({ input: process.stdin, output: process.stdout, prompt: '> ' });
+  // Con la entrada redirigida el fin del archivo cierra la lectura mientras se atiende la última
+  // línea; entonces ya no hay a quién mostrarle el indicador.
+  let closed = false;
+  input.once('close', () => {
+    closed = true;
+  });
+  const prompt = () => {
+    if (!closed) input.prompt();
+  };
   try {
-    input.prompt();
+    prompt();
     for await (const line of input) {
       if ((await simulator.line(line)) === 'salir') break;
-      input.prompt();
+      prompt();
     }
   } finally {
     clearInterval(timer);

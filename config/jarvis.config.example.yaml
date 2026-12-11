@@ -30,4 +30,6 @@ retention: { draftHours: 72, resultDays: 30, auditDays: 90 }
 github:
   { enabled: false, owner: ejemplo, repo: jarvis-resultados, branch: main, pathPrefix: resultados/ }
 remote: { inboxPort: 7000, gatewayPort: 7001, funnelPort: 8443 }
+# fakeAi habilita una IA simulada (sin red ni cuentas) para probar el diálogo; no es una vía real.
+# Ejemplo: testing: { faultInjection: [], fakeAi: { enabled: true, delaySec: 20 } }
 testing: { faultInjection: [] }

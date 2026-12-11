@@ -2,7 +2,8 @@
 
 Esta guía lleva de una instalación vacía a la prueba de aceptación con tu Echo: crear la skill de
 desarrollo en Amazon, publicar el gateway con Tailscale Funnel, emparejar el Echo, calibrar las frases y
-recorrer el guion. Todo usa el **calendario simulado** y un **ejecutor ficticio**: no hay Google ni IA.
+recorrer el guion. Todo usa el **calendario simulado** y, para los pedidos de IA, una **IA simulada** que
+solo existe si la habilitas en una instalación de prueba (paso 8): no hay Google ni IA real.
 
 Qué haces tú y qué hace el repositorio:
 
@@ -242,8 +243,9 @@ Con el gateway operativo y Funnel activos:
    «el 22 de diciembre a las 8 de la noche». Quédate callado hasta que Alexa cierre la sesión. Ábrela de
    nuevo («Alexa, abre asistente jarvis») y di «qué entendiste»: Jarvis lee los fragmentos que ya tenía.
 3. **Las frases de control no se confunden.** Dicta «sí», «listo» y «la caja dice listo procesa en la
-   tapa»: no deben crear ningún trabajo. Di **dos veces** «listo, procesa»: solo hay **un** envío al
-   ejecutor ficticio. Compruébalo (solo cuenta, no muestra lo dicho; puede ejecutarse con el gateway en marcha):
+   tapa»: no deben crear ningún trabajo. Con la IA simulada habilitada (paso 8) y elegida con «con IA
+   simulada», di **dos veces** «listo, procesa»: solo hay **un** envío. Sin ella, Jarvis dice «Ninguna IA está
+   habilitada» y no envía nada. Compruébalo (solo cuenta, no muestra lo dicho; puede ejecutarse con el gateway en marcha):
 
    ```powershell
    pnpm jarvis status --db data/jarvis.db --file jarvis.config.yaml     # «trabajos: 1 (…)»
@@ -266,6 +268,68 @@ Con el gateway operativo y Funnel activos:
   cubierto por la prueba del gateway tras corregir el intérprete.
 - La conexión directa con Amazon funcionó por el puerto HTTPS 443. El endpoint público devolvió 404 a
   `GET /` y `GET /otra`, y 405 a `GET /alexa`. Queda pendiente comprobar el puerto 8443.
+
+## 8. Pedidos de IA con la IA simulada (PR-6)
+
+Todavía no hay ninguna IA real: el PR-6 prueba con el Echo **la selección del proveedor, la cola y la
+confirmación nueva** contra una «IA simulada» que no sale de tu equipo, no usa cuentas ni red y no guarda
+lo que dictas (solo cuenta caracteres). Está apagada por omisión; para una **instalación de prueba**
+añádela a tu `jarvis.config.yaml` (el archivo no se versiona) y reinicia el gateway:
+
+```yaml
+testing: { faultInjection: [], fakeAi: { enabled: true, delaySec: 60 } }
+```
+
+`delaySec` es lo que tarda un envío en **terminar una vez que empezó** (0 a 600 s); no retrasa su salida. Con eso el gateway avisa al arrancar:
+`AVISO: la IA simulada está habilitada (testing.fakeAi)…`. Quita la línea cuando termines: sin ella el
+gateway dice «Ninguna IA está habilitada» y no envía nada. Las vías reales (Claude, ChatGPT, Gemini)
+siguen rechazadas hasta el PR-8: la validación no deja habilitarlas.
+
+Recorre este diálogo (di cada frase tras «Alexa, abre asistente jarvis» o con la sesión abierta):
+
+1. **La IA se elige, no se supone.** Di «organizar una mudanza pequeña» y «listo, procesa». Jarvis
+   pregunta «¿Lo hago con IA simulada?» aunque sea la única. Di «con Claude»: Jarvis dice que Claude no
+   está habilitado y deja el envío bloqueado: otro «listo, procesa» solo vuelve a preguntar «¿con cuál?»
+   hasta que elijas. Dicta «la reunión es con Claudia el viernes»: es texto, no una
+   elección.
+2. **Elegir no envía.** Di «con IA simulada» (hay que volver a elegir tras una aclaración): Jarvis dice la IA y la cuenta «demo» y vuelve a preguntar
+   «¿hay algo más?». Solo el siguiente «listo, procesa» envía: «Enviado a IA simulada».
+3. **Alexa no espera a la IA.** Pregunta enseguida «¿cómo va mi pedido?»: «está en curso». Pasados los
+   60 s, otra vez: «ya terminó». Dos «listo, procesa» seguidos solo crean un trabajo.
+4. **Una desconexión antes del envío.** `delaySec` retrasa el **resultado** de un trabajo que ya empezó: el
+   primer pedido sale al instante y tarda 60 s en terminar, así que reiniciar durante ese tiempo no
+   prueba «antes del envío» sino un envío en curso (paso 5). Para probar el reinicio **antes** de enviar
+   hace falta un segundo pedido que espere en cola detrás del primero (la cola es serial):
+   1. Dicta el pedido A, elige «con IA simulada» y di «listo, procesa». Empieza al instante.
+   2. Sin esperar, dicta el pedido B, elige la IA y di «listo, procesa». B queda **en cola**: «¿cómo va mi
+      pedido?» dice «está en cola, todavía no empezó».
+   3. Antes de que A cumpla sus 60 s, **detén el gateway** (Ctrl+C) y vuelve a arrancarlo.
+   4. Abre la skill: Jarvis avisa de que el pedido B no se envió. «Continúa» lee la IA, la cuenta y el
+      inicio del texto y pregunta «¿lo envío?». Hasta tu «listo, procesa» no sale nada, y entonces sale
+      **una vez** (el mismo trabajo). `jarvis status` muestra A como interrumpido (el reinicio lo
+      cortó) y B como pendiente o hecho.
+
+   Si prefieres no depender de los tiempos, el simulador lo hace exacto: `/pausar`, `/desconectar`,
+   `/reanudar` (guion `trabajos-ia`).
+
+5. **Un envío que pudo haber salido.** Con **un solo** pedido en curso, detén el gateway antes de los 60 s y
+   vuelve a arrancarlo: el pedido queda «interrumpido», Jarvis lo dice al abrir, «listo, procesa» no lo
+   reenvía y hay que decir «reintenta» y confirmar.
+6. **Contar sin ver el texto.** `jarvis status` muestra los trabajos por estado; no muestra lo dictado:
+
+   ```powershell
+   pnpm jarvis status --db data/jarvis.db --file jarvis.config.yaml     # «trabajos: 2 (hecho 2)»
+   ```
+
+El mismo recorrido se puede repetir sin Echo con el simulador (`docs/setup/simulador.md`).
+
+### Resultado de la prueba física del PR-6
+
+- Desde el Echo en `es-US` se comprobó el diálogo de selección de la IA simulada, el rechazo de una
+  vía deshabilitada y el envío tras elegir y confirmar. El estado local registró un solo trabajo
+  simulado completado en su primer intento.
+- El reinicio con un trabajo en cola y el bloqueo de la reconfirmación mientras falta aclarar el
+  proveedor se verificaron en el simulador y en pruebas automatizadas.
 
 ## Qué mirar cuando algo falla
 

@@ -1,5 +1,5 @@
 Simulador de Jarvis: datos ficticios, sin red y sin cuentas.
-Proveedor: Proveedor ficticio, cuenta «demo».
+IA habilitada: IA simulada, cuenta «demo». Para usarla di «con IA simulada».
 
 # Una entrega con fecha y hora ambiguas (lunes 14 de diciembre de 2026, 10:00, Guayaquil; datos inventados)
 > /inicio

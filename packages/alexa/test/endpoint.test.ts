@@ -1,7 +1,7 @@
 /** El punto de entrada completo con el núcleo real y firmas simuladas (solo en pruebas). */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { harness, type Harness } from '../../core/test/harness.js';
+import { CHOOSE, harness, SENT, type Harness } from '../../core/test/harness.js';
 import {
   AlexaService,
   Endpoint,
@@ -148,13 +148,14 @@ describe('SEC-ID-03: un requestId repetido no tiene efecto doble', () => {
   async function ready() {
     const ctx = await setup();
     await ctx.post((at) => say('organizar una mudanza', { at }));
+    await ctx.post((at) => say(CHOOSE, { at }));
     return ctx;
   }
   const process = (requestId: string) => (at: number) => say('listo, procesa', { at, requestId });
 
   it('la misma solicitud, enviada dos veces, crea un solo trabajo', async () => {
     const { h, post, heard } = await ready();
-    expect(heard(await post(process('r-1')))).toContain('Recibido');
+    expect(heard(await post(process('r-1')))).toBe(SENT);
     expect(await h.jobs()).toHaveLength(1);
     const again = await post(process('r-1'));
     expect(heard(again)).toBe('Esa solicitud ya la había recibido; no hice nada más.');
@@ -163,6 +164,7 @@ describe('SEC-ID-03: un requestId repetido no tiene efecto doble', () => {
 
   it('seis copias que llegan a la vez dejan un solo trabajo', async () => {
     const { h, calls, events } = await ready();
+    const before = calls.turno;
     const endpoint = new Endpoint({
       verifier: new RequestVerifier({ signature: fakeSignature, skillId: SKILL_ID }),
       service: new AlexaService({
@@ -182,7 +184,8 @@ describe('SEC-ID-03: un requestId repetido no tiene efecto doble', () => {
     );
     expect(results.every((r) => r.status === 200)).toBe(true);
     expect(await h.jobs()).toHaveLength(1);
-    expect(calls.turno).toBe(1);
+    // El segundo servicio de esta prueba no cuenta en `calls`: nada más pasó por el primero.
+    expect(calls.turno).toBe(before);
   });
 });
 
@@ -240,13 +243,14 @@ describe('SEC-CONF-07: la regla de 6 s es independiente de la ventana de 150 s',
   async function dictated() {
     const ctx = await setup();
     await ctx.post((at) => say('organizar una mudanza', { at }));
+    await ctx.post((at) => say(CHOOSE, { at }));
     return ctx;
   }
 
   it('«listo, procesa» con 6 s de antigüedad tiene efecto y con 6,001 s no', async () => {
     const ok = await dictated();
     const reply = await ok.post((at) => say('listo, procesa', { at }), { age: 6_000 });
-    expect(ok.heard(reply)).toContain('Recibido');
+    expect(ok.heard(reply)).toBe(SENT);
     expect(await ok.h.jobs()).toHaveLength(1);
 
     const late = await dictated();
@@ -255,9 +259,7 @@ describe('SEC-CONF-07: la regla de 6 s es independiente de la ventana de 150 s',
     expect(late.heard(rejected)).toBe('Eso tardó demasiado en llegar y no hice nada. Repítelo.');
     expect(await late.h.jobs()).toEqual([]);
     // Lo mismo se repite a tiempo y sí funciona: la pregunta seguía vigente.
-    expect(late.heard(await late.post((at) => say('listo, procesa', { at })))).toContain(
-      'Recibido',
-    );
+    expect(late.heard(await late.post((at) => say('listo, procesa', { at })))).toBe(SENT);
   });
 
   it('una solicitud de 100 s es auténtica pero no puede crear trabajos ni eventos', async () => {
@@ -296,6 +298,7 @@ describe('frases de control: «sí», «listo» y las frases dentro de un dictad
   it('nada de esto crea un trabajo', async () => {
     const { h, post, heard } = await setup();
     await post((at) => say('organizar una mudanza', { at }));
+    await post((at) => say(CHOOSE, { at }));
     for (const text of [
       'sí',
       'listo',
@@ -308,7 +311,7 @@ describe('frases de control: «sí», «listo» y las frases dentro de un dictad
     expect(heard(await post((at) => intent('AMAZON.YesIntent', {}, { at })))).toContain(
       'no envían',
     );
-    expect(heard(await post((at) => say('listo, procesa', { at })))).toContain('Recibido');
+    expect(heard(await post((at) => say('listo, procesa', { at })))).toBe(SENT);
     expect(await h.jobs()).toHaveLength(1);
   });
 });

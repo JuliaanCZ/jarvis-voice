@@ -4,9 +4,13 @@
  */
 import { randomUUID } from 'node:crypto';
 
+import { FakeAiExecutor, ManualDelays, type FakeAiEvent } from '@jarvis/ai-fake';
 import type { FakeCalendar, Fault } from '@jarvis/calendar-fake';
 import {
   createTurno,
+  FAKE_PROFILE,
+  FAKE_PROVIDER,
+  REAL_PROVIDERS,
   formatCalendar,
   Outbox,
   Runtime,
@@ -14,10 +18,12 @@ import {
   type CoreDependencies,
   type Efecto,
   type Entrada,
-  type Executor,
-  type ProviderRef,
+  type ProviderCatalog,
+  type ProviderOption,
   type Store,
 } from '@jarvis/core';
+
+import { isEnabledIn } from './providers.js';
 
 /** Lunes 14 de diciembre de 2026, 10:00 en Guayaquil: la hora de los guiones. */
 export const SCRIPT_START = Date.parse('2026-12-14T15:00:00Z');
@@ -31,8 +37,9 @@ const FAULTS: Record<string, Fault> = {
   red: 'network_down',
 };
 
-const FICTIONAL: ProviderRef = { id: 'ficticio', profile: 'demo' };
-const PROVIDER_NAME = 'Proveedor ficticio';
+/** La única IA del simulador es la simulada: el nombre dice siempre que lo es. */
+const PROVIDER_NAME = FAKE_PROVIDER.name;
+const FAKE_OPTION: ProviderOption = { ...FAKE_PROVIDER, profiles: [FAKE_PROFILE] };
 const LATE_MS = 7_000;
 const STEP_MS = 30_000;
 const UNIT_MS: Record<string, number> = { s: 1_000, m: 60_000, h: 3_600_000 };
@@ -45,10 +52,13 @@ export const SIMULATOR_HELP = `Escribe como si hablaras. Controles del simulador
   /calendario-falla after_insert|timeout|red   el siguiente guardado falla así
   /calendario-sano  quitar los fallos del calendario simulado
   /calendario-borra <n>   la persona borra el evento n desde su calendario
-  /proveedor ficticio|ninguno
+  /proveedor simulada|ninguno   habilitar la IA simulada o dejar al simulador sin ninguna IA
   /pausar           dejar en cola los trabajos y los guardados en el calendario
   /reanudar         volver a ejecutar las colas
   /fallar           hacer fallar el siguiente envío
+  /demora 20s       cuánto tarda la IA simulada en terminar (0s = al instante; s, m o h)
+  /colgar           el siguiente envío no termina hasta /liberar (simula una interrupción)
+  /liberar          la IA simulada responde a los envíos colgados (su resultado llega tarde)
   /reiniciar        reiniciar el proceso (época nueva)
   /suspender        suspender el equipo 31 s (época nueva)
   /desconectar      perder la red dos veces (época nueva)
@@ -78,41 +88,53 @@ export async function createSimulator(settings: SimulatorSettings) {
     newId: (kind) => `${kind}-${randomUUID()}`,
     fingerprint: settings.fingerprint,
   };
-  let provider: ProviderRef | null = FICTIONAL;
+  let aiEnabled = true;
   let session: string = randomUUID();
   let last: Entrada | undefined;
   let paused = false;
-  let failNext = false;
-  let requests = 0;
 
   const note = (text: string) => write(`  · ${text}`);
 
-  const executor: Executor = {
-    async ejecutar(request) {
-      requests += 1;
-      const result = failNext ? 'fallido' : 'hecho';
-      failNext = false;
+  /** La demora de la IA simulada corre con el tiempo simulado, no con el real. */
+  const delays = new ManualDelays(() => deps.clock.now());
+  const describeCall = (call: FakeAiEvent['call']) =>
+    `solicitud ${call.n} (${PROVIDER_NAME}, cuenta «${call.provider.profile}», ` +
+    `intento ${call.attempt}, ${call.contentChars} caracteres)`;
+  const fake = new FakeAiExecutor({
+    wait: delays.wait,
+    observe(event) {
+      if (event.phase === 'inicio') {
+        if (event.delayMs > 0) {
+          note(
+            `ejecutor de prueba: ${describeCall(event.call)} empezó; terminará en ` +
+              `${event.delayMs / 1_000} s simulados`,
+          );
+        }
+        return;
+      }
+      const result = event.result === 'excepcion' ? 'fallido' : event.result;
       note(
-        `ejecutor de prueba: solicitud ${requests} (${PROVIDER_NAME}, cuenta «${request.provider.profile}», ` +
-          `intento ${request.attempt}, ${[...request.content].length} caracteres) → ${result}; ` +
+        `ejecutor de prueba: ${describeCall(event.call)} → ${result}; ` +
           'no se hizo nada fuera del simulador',
       );
-      return result;
     },
-  };
+  });
 
+  const catalog: ProviderCatalog = {
+    known: () => [...REAL_PROVIDERS, FAKE_PROVIDER],
+    enabled: () => (aiEnabled ? [FAKE_OPTION] : []),
+  };
   let runtime: Runtime;
   let outbox: Outbox;
   let turno: ReturnType<typeof createTurno>;
   async function boot() {
-    runtime = new Runtime(deps);
+    runtime = new Runtime(deps, { providerEnabled: isEnabledIn(catalog) });
     await runtime.arrancar();
     outbox = new Outbox(deps, runtime, settings.calendar.fake, {
       deliveryReminders: DELIVERY_REMINDERS,
     });
     turno = createTurno(deps, runtime, {
-      provider: () => provider,
-      providerName: () => PROVIDER_NAME,
+      providers: catalog,
       timeZone: SIMULATOR_TIME_ZONE,
       calendar: { name: SIMULATOR_CALENDAR, destino: 'fake' },
       // Antes de leer una propuesta se consulta si el calendario ya la tiene (§5.4).
@@ -151,9 +173,27 @@ export async function createSimulator(settings: SimulatorSettings) {
     settings.calendar.save();
   }
 
+  /**
+   * Los envíos a la IA corren aparte, como en el gateway: el turno no los espera. El simulador solo
+   * espera a que cada uno termine o quede esperando su demora, para que la salida sea estable.
+   */
+  const dispatches = new Set<Promise<void>>();
+  async function idle() {
+    while (dispatches.size > fake.blocked) await new Promise((resolve) => setImmediate(resolve));
+  }
+
   async function dispatch() {
     if (paused) return;
-    await runtime.despachar(executor);
+    delays.fire();
+    const run: Promise<void> = runtime
+      .despachar(fake)
+      .then(
+        () => undefined,
+        () => undefined,
+      )
+      .finally(() => dispatches.delete(run));
+    dispatches.add(run);
+    await idle();
     await runOutbox();
   }
 
@@ -197,6 +237,12 @@ export async function createSimulator(settings: SimulatorSettings) {
     await deliver(last);
   }
 
+  /** Los trabajos cuyo resultado llegó tarde y se descartó, en orden. */
+  const lateResults = async () =>
+    (await store.transaction((tx) => tx.listAudit()))
+      .filter((event) => event.event === 'resultado_tardio')
+      .map((event) => event.jobId ?? '');
+
   async function showState() {
     const { drafts, jobs } = await store.transaction((tx) => ({
       drafts: tx.listDrafts().reverse(),
@@ -220,7 +266,8 @@ export async function createSimulator(settings: SimulatorSettings) {
         `acción ${i + 1} del calendario: ${action.status}${reason}, intentos ${action.attempts}`,
       );
     });
-    note(`envíos al ejecutor de prueba: ${requests}`);
+    note(`envíos al ejecutor de prueba: ${fake.calls.length}`);
+    if (fake.blocked > 0) note(`ejecuciones en espera de la IA simulada: ${fake.blocked}`);
   }
 
   async function control(name: string, argument: string): Promise<LineResult> {
@@ -266,15 +313,17 @@ export async function createSimulator(settings: SimulatorSettings) {
         note(`la persona borró el evento ${argument} desde su calendario`);
         break;
       }
-      case 'proveedor':
-        if (argument !== 'ficticio' && argument !== 'ninguno') return 'desconocido';
-        provider = argument === 'ficticio' ? FICTIONAL : null;
+      case 'proveedor': {
+        const on = ['ficticio', 'simulada', 'simulado'];
+        if (!on.includes(argument) && argument !== 'ninguno') return 'desconocido';
+        aiEnabled = on.includes(argument);
         note(
-          provider
-            ? `proveedor del escenario: ${PROVIDER_NAME}, cuenta «${provider.profile}»`
-            : 'sin proveedor configurado',
+          aiEnabled
+            ? `IA habilitada en el escenario: ${PROVIDER_NAME}, cuenta «${FAKE_PROFILE}»`
+            : 'ninguna IA habilitada en el escenario',
         );
         break;
+      }
       case 'pausar':
         paused = true;
         note('ejecutor en pausa: los trabajos quedan en cola');
@@ -285,9 +334,33 @@ export async function createSimulator(settings: SimulatorSettings) {
         await dispatch();
         break;
       case 'fallar':
-        failNext = true;
+        fake.next('fallido');
         note('el siguiente envío fallará');
         break;
+      case 'demora': {
+        const match = /^(\d{1,4})(s|m|h)$/.exec(argument);
+        if (!match) return 'desconocido';
+        fake.setDelay(Number(match[1]) * UNIT_MS[match[2]!]!);
+        note(`la IA simulada tardará ${argument} en terminar cada envío`);
+        break;
+      }
+      case 'colgar':
+        fake.next('colgar');
+        note('el siguiente envío quedará colgado hasta /liberar');
+        break;
+      case 'liberar': {
+        const lateBefore = await lateResults();
+        const released = fake.release();
+        note(`la IA simulada respondió a ${released} envío(s) colgado(s)`);
+        await dispatch();
+        // Si el trabajo ya no esperaba esa respuesta, el motor la descartó: se dice cuál.
+        const jobs = await store.transaction((tx) => tx.listJobs());
+        for (const jobId of (await lateResults()).slice(lateBefore.length)) {
+          const index = jobs.findIndex((job) => job.id === jobId) + 1;
+          note(`resultado tardío descartado: el trabajo ${index} ya no esperaba esa respuesta`);
+        }
+        break;
+      }
       case 'reiniciar':
         await boot();
         note('proceso reiniciado: empieza una época nueva');
@@ -353,7 +426,7 @@ export async function createSimulator(settings: SimulatorSettings) {
 }
 
 export const SIMULATOR_HEADER = `Simulador de Jarvis: datos ficticios, sin red y sin cuentas.
-Proveedor: ${PROVIDER_NAME}, cuenta «${FICTIONAL.profile}».`;
+IA habilitada: ${PROVIDER_NAME}, cuenta «${FAKE_PROFILE}». Para usarla di «con ${PROVIDER_NAME}».`;
 
 /** Ejecuta un guion con reloj fijo. Devuelve `false` si tenía un control desconocido. */
 export async function runScript(
